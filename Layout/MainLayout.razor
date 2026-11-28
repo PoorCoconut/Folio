@@ -1,16 +1,28 @@
-﻿@inherits LayoutComponentBase
-<div class="page">
-    <div class="sidebar">
-        <NavMenu />
-    </div>
+@inherits LayoutComponentBase
+@implements IDisposable
+@inject PreferencesService Prefs
+@inject WorkspaceState Workspace
 
-    <main>
-        <div class="top-row px-4">
-            <a href="https://learn.microsoft.com/aspnet/core/" target="_blank">About</a>
-        </div>
-
-        <article class="content px-4">
+<div class="shell @(Workspace.SidebarCollapsed ? "shell-collapsed" : "")">
+    <Sidebar />
+    <div class="workarea">
+        <TabBar />
+        <main class="stage">
             @Body
-        </article>
-    </main>
+        </main>
+        <StatusBar />
+    </div>
 </div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        Workspace.Changed += OnChanged;
+        await Prefs.InitAsync();
+        await Workspace.EnsureLoadedAsync();
+    }
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Workspace.Changed -= OnChanged;
+}

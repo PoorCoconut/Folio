@@ -1,7 +1,16 @@
-﻿@page "/"
+@page "/"
+@inject WorkspaceState Workspace
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Folio</PageTitle>
 
-<h1>Hello, world!</h1>
+<div class="empty-stage">
+    <p class="empty-title">No board open</p>
+    <p class="empty-hint">Pick a board from the sidebar, or start a new one.</p>
+    <button class="btn is-primary" @onclick="NewBoard">New board</button>
+</div>
 
-Welcome to your new app.
+@code {
+    protected override void OnInitialized() => Workspace.Deactivate();
+
+    private Task NewBoard() => Workspace.CreateBoardAsync(null);
+}
