@@ -1,0 +1,68 @@
+/*
+  Theme tokens. Four presets, switched by <html data-theme="...">.
+  A custom accent from Preferences overrides --accent / --accent-ink inline on <html>.
+  Swatches in Models/Preferences.cs (ThemePresets) mirror canvas, panel and accent here.
+*/
+
+:root,
+:root[data-theme="graphite"] {
+  color-scheme: dark;
+  --canvas: #26282b;
+  --panel: #1f2124;
+  --raised: #2c2f33;
+  --line: #34373c;
+  --line-strong: #4a4e55;
+  --ink: #d6d8dc;
+  --ink-dim: #9a9ea6;
+  --ink-faint: #70747c;
+  --accent: #5aa9e6;
+  --accent-ink: #000000;
+}
+
+:root[data-theme="slate"] {
+  color-scheme: dark;
+  --canvas: #232a33;
+  --panel: #1b2128;
+  --raised: #29313b;
+  --line: #333d49;
+  --line-strong: #485564;
+  --ink: #d5dbe2;
+  --ink-dim: #99a5b1;
+  --ink-faint: #6d7b89;
+  --accent: #4cb8a8;
+  --accent-ink: #000000;
+}
+
+:root[data-theme="vellum"] {
+  color-scheme: light;
+  --canvas: #dcdfe3;
+  --panel: #eceef0;
+  --raised: #f7f8f9;
+  --line: #cdd1d6;
+  --line-strong: #aeb3ba;
+  --ink: #23262a;
+  --ink-dim: #565b63;
+  --ink-faint: #8a8f97;
+  --accent: #2467b3;
+  --accent-ink: #ffffff;
+}
+
+:root[data-theme="blueprint"] {
+  color-scheme: dark;
+  --canvas: #163253;
+  --panel: #102640;
+  --raised: #1c3b60;
+  --line: #29496f;
+  --line-strong: #3f6591;
+  --ink: #dce8f6;
+  --ink-dim: #9fb8d6;
+  --ink-faint: #7090b4;
+  --accent: #ffb454;
+  --accent-ink: #000000;
+}
+
+:root {
+  --accent-soft: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  --grid-ink: color-mix(in srgb, var(--ink) 22%, transparent);
+  --grid-ink-faint: color-mix(in srgb, var(--ink) 10%, transparent);
+}

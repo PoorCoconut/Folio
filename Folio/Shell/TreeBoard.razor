@@ -1,0 +1,30 @@
+@inject WorkspaceState Workspace
+
+@{
+    var active = Workspace.ActiveBoardId == Board.Id;
+}
+
+<div class="tree-row is-board @(active ? "is-active" : "")" style="--depth:@Depth">
+    @if (Workspace.RenamingId == Board.Id)
+    {
+        <InlineName Value="@Board.Name"
+                    OnCommit="name => Workspace.CommitRenameAsync(Board.Id, name)"
+                    OnCancel="Workspace.CancelRename" />
+    }
+    else
+    {
+        <button class="tree-open"
+                title="Double-click to rename"
+                aria-current="@(active ? "page" : null)"
+                @onclick="() => Workspace.OpenBoard(Board.Id)"
+                @ondblclick="() => Workspace.BeginRename(Board.Id)">
+            <Icon Name="board" />
+            <span class="tree-label">@Board.Name</span>
+        </button>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Board Board { get; set; } = default!;
+    [Parameter] public int Depth { get; set; }
+}

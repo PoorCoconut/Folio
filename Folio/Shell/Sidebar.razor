@@ -1,0 +1,43 @@
+@implements IDisposable
+@inject WorkspaceState Workspace
+
+<aside class="sidebar" aria-label="Boards">
+    <div class="sidebar-inner">
+        <div class="sidebar-head">
+            <Icon Name="frame" Size="18" />
+            <span class="brand">Folio</span>
+        </div>
+
+        <div class="sidebar-actions">
+            <button class="btn" @onclick="() => Workspace.CreateBoardAsync(null)">
+                <Icon Name="plus" />New board
+            </button>
+            <button class="btn" @onclick="() => Workspace.CreateFolderAsync(null)">
+                <Icon Name="folder" />New folder
+            </button>
+        </div>
+
+        <nav class="tree" aria-label="Folders and boards">
+            @foreach (var folder in Workspace.ChildFolders(null))
+            {
+                <TreeFolder Folder="folder" Depth="0" />
+            }
+            @foreach (var board in Workspace.BoardsIn(null))
+            {
+                <TreeBoard Board="board" Depth="0" />
+            }
+            @if (!Workspace.Folders.Any() && !Workspace.Boards.Any())
+            {
+                <p class="tree-empty">No boards yet. Create one to start collecting references.</p>
+            }
+        </nav>
+    </div>
+</aside>
+
+@code {
+    protected override void OnInitialized() => Workspace.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Workspace.Changed -= OnChanged;
+}

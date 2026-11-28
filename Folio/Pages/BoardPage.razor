@@ -1,0 +1,43 @@
+@page "/board/{Id:guid}"
+@implements IDisposable
+@inject WorkspaceState Workspace
+
+<PageTitle>@(Workspace.ActiveBoard?.Name ?? "Board") - Folio</PageTitle>
+
+@if (Workspace.ActiveBoard is { } board)
+{
+    <div class="board-surface @GridClass(board)" style="--grid-size:@(board.Grid.Size)px">
+        <p class="board-note">Empty board. The canvas arrives in the next build.</p>
+    </div>
+}
+else
+{
+    <div class="empty-stage">
+        <p class="empty-title">Board not found</p>
+        <p class="empty-hint">It may have been deleted, or the link is mistyped.</p>
+        <a class="btn" href="">Back to boards</a>
+    </div>
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Workspace.EnsureLoadedAsync();
+        Workspace.Activate(Id);
+    }
+
+    protected override void OnInitialized() => Workspace.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private static string GridClass(Board board) => board.Grid.Style switch
+    {
+        GridStyle.Dots => "grid-dots",
+        GridStyle.Lines => "grid-lines",
+        _ => "grid-none",
+    };
+
+    public void Dispose() => Workspace.Changed -= OnChanged;
+}

@@ -1,0 +1,58 @@
+@implements IDisposable
+@inject WorkspaceState Workspace
+
+<div class="tabbar">
+    <button class="icon-btn tabbar-toggle"
+            aria-pressed="@(Workspace.SidebarCollapsed ? "false" : "true")"
+            title="@(Workspace.SidebarCollapsed ? "Show boards" : "Hide boards")"
+            aria-label="@(Workspace.SidebarCollapsed ? "Show boards" : "Hide boards")"
+            @onclick="Workspace.ToggleSidebar">
+        <Icon Name="panel" Size="16" />
+    </button>
+
+    <nav class="tabs" aria-label="Open boards">
+        @foreach (var board in Workspace.OpenTabs)
+        {
+            var active = board.Id == Workspace.ActiveBoardId;
+            <div class="tab @(active ? "is-active" : "")">
+                <button class="tab-label"
+                        aria-current="@(active ? "page" : null)"
+                        @onclick="() => Workspace.OpenBoard(board.Id)">@board.Name</button>
+                <button class="tab-close"
+                        aria-label="Close @board.Name"
+                        @onclick="() => Workspace.CloseTab(board.Id)">
+                    <Icon Name="close" Size="12" />
+                </button>
+            </div>
+        }
+    </nav>
+
+    <div class="tabbar-end">
+        <button class="icon-btn"
+                aria-haspopup="dialog"
+                aria-expanded="@(_prefsOpen ? "true" : "false")"
+                title="Preferences"
+                aria-label="Preferences"
+                @onclick="TogglePrefs">
+            <Icon Name="sliders" Size="16" />
+        </button>
+        @if (_prefsOpen)
+        {
+            <PreferencesPanel OnClose="ClosePrefs" />
+        }
+    </div>
+</div>
+
+@code {
+    private bool _prefsOpen;
+
+    protected override void OnInitialized() => Workspace.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private void TogglePrefs() => _prefsOpen = !_prefsOpen;
+
+    private void ClosePrefs() => _prefsOpen = false;
+
+    public void Dispose() => Workspace.Changed -= OnChanged;
+}

@@ -1,0 +1,50 @@
+@inject IJSRuntime Js
+
+<input @ref="_input"
+       class="inline-name"
+       value="@Value"
+       maxlength="80"
+       spellcheck="false"
+       aria-label="Name"
+       @oninput="OnInput"
+       @onkeydown="OnKey"
+       @onblur="Commit" />
+
+@code {
+    [Parameter, EditorRequired] public string Value { get; set; } = "";
+    [Parameter] public EventCallback<string> OnCommit { get; set; }
+    [Parameter] public EventCallback OnCancel { get; set; }
+
+    private ElementReference _input;
+    private string _text = "";
+    private bool _done;
+
+    protected override void OnInitialized() => _text = Value;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender) await Js.InvokeVoidAsync("folio.dom.focusSelect", _input);
+    }
+
+    private void OnInput(ChangeEventArgs e) => _text = e.Value?.ToString() ?? string.Empty;
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter") await Commit();
+        else if (e.Key == "Escape") await Cancel();
+    }
+
+    private async Task Commit()
+    {
+        if (_done) return;
+        _done = true;
+        await OnCommit.InvokeAsync(_text);
+    }
+
+    private async Task Cancel()
+    {
+        if (_done) return;
+        _done = true;
+        await OnCancel.InvokeAsync();
+    }
+}

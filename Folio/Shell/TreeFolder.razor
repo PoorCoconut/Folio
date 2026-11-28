@@ -1,0 +1,54 @@
+@inject WorkspaceState Workspace
+
+@{
+    var open = Workspace.IsExpanded(Folder.Id);
+}
+
+<div class="tree-row is-folder" style="--depth:@Depth">
+    <button class="twisty @(open ? "is-open" : "")"
+            aria-expanded="@(open ? "true" : "false")"
+            aria-label="@(open ? "Collapse" : "Expand") @Folder.Name"
+            @onclick="() => Workspace.ToggleFolder(Folder.Id)">
+        <Icon Name="chevron" Size="12" />
+    </button>
+
+    @if (Workspace.RenamingId == Folder.Id)
+    {
+        <InlineName Value="@Folder.Name"
+                    OnCommit="name => Workspace.CommitRenameAsync(Folder.Id, name)"
+                    OnCancel="Workspace.CancelRename" />
+    }
+    else
+    {
+        <button class="tree-open"
+                title="Double-click to rename"
+                @onclick="() => Workspace.ToggleFolder(Folder.Id)"
+                @ondblclick="() => Workspace.BeginRename(Folder.Id)">
+            <Icon Name="folder" />
+            <span class="tree-label">@Folder.Name</span>
+        </button>
+        <button class="icon-btn row-action"
+                title="New board in this folder"
+                aria-label="New board in @Folder.Name"
+                @onclick="() => Workspace.CreateBoardAsync(Folder.Id)">
+            <Icon Name="plus" />
+        </button>
+    }
+</div>
+
+@if (open)
+{
+    @foreach (var child in Workspace.ChildFolders(Folder.Id))
+    {
+        <TreeFolder Folder="child" Depth="Depth + 1" />
+    }
+    @foreach (var board in Workspace.BoardsIn(Folder.Id))
+    {
+        <TreeBoard Board="board" Depth="Depth + 1" />
+    }
+}
+
+@code {
+    [Parameter, EditorRequired] public Folder Folder { get; set; } = default!;
+    [Parameter] public int Depth { get; set; }
+}

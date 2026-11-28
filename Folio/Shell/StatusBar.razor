@@ -1,0 +1,55 @@
+@implements IDisposable
+@inject WorkspaceState Workspace
+@inject SupabaseOptions Supabase
+
+@* Laid out like the title block on a drawing sheet: small label above, value below. *@
+<footer class="titleblock" aria-label="Board status">
+    <div class="tb-cell tb-name">
+        <span class="tb-key">Board</span>
+        <span class="tb-val">@(Workspace.ActiveBoard?.Name ?? "None open")</span>
+    </div>
+
+    <div class="tb-cell">
+        <span class="tb-key">Grid</span>
+        <div class="seg" role="group" aria-label="Grid style">
+            @foreach (var (style, label) in Styles)
+            {
+                <button aria-pressed="@(Current == style ? "true" : "false")"
+                        disabled="@(Workspace.ActiveBoard is null)"
+                        @onclick="() => Workspace.SetGridStyleAsync(style)">@label</button>
+            }
+        </div>
+    </div>
+
+    <div class="tb-cell">
+        <span class="tb-key">Scale</span>
+        <span class="tb-val num">100%</span>
+    </div>
+
+    <div class="tb-cell tb-cursor">
+        <span class="tb-key">Cursor</span>
+        <span class="tb-val num">0, 0</span>
+    </div>
+
+    <div class="tb-cell">
+        <span class="tb-key">Storage</span>
+        <span class="tb-val">@(Supabase.IsConfigured ? "Synced" : "Demo, not saved")</span>
+    </div>
+</footer>
+
+@code {
+    private static readonly (GridStyle Style, string Label)[] Styles =
+    [
+        (GridStyle.Dots, "Dots"),
+        (GridStyle.Lines, "Lines"),
+        (GridStyle.None, "Off"),
+    ];
+
+    private GridStyle? Current => Workspace.ActiveBoard?.Grid.Style;
+
+    protected override void OnInitialized() => Workspace.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Workspace.Changed -= OnChanged;
+}
