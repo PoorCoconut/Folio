@@ -7,6 +7,7 @@ public sealed class InMemoryBoardRepository : IBoardRepository
 {
     private readonly List<Folder> _folders = [];
     private readonly List<Board> _boards = [];
+    private readonly List<Block> _blocks = [];
 
     public InMemoryBoardRepository()
     {
@@ -21,7 +22,20 @@ public sealed class InMemoryBoardRepository : IBoardRepository
             NewBoard("Forest canopy", environments.Id, 0),
             NewBoard("Scratch", null, 0),
         ]);
+
+        // A few sample blocks on the first board so the canvas has something to show.
+        var first = _boards[0].Id;
+        _blocks.AddRange(
+        [
+            Sample(first, 80, 80, 220, 280, 0),
+            Sample(first, 340, 120, 180, 180, 1),
+            Sample(first, 340, 340, 260, 140, 2),
+            Sample(first, 640, 80, 200, 260, 3),
+        ]);
     }
+
+    private static Block Sample(Guid boardId, double x, double y, double w, double h, int z) =>
+        new(Guid.NewGuid(), boardId, BlockKinds.Placeholder, x, y, w, h, 0, z, false, null);
 
     private static Board NewBoard(string name, Guid? folderId, int sort) =>
         new(Guid.NewGuid(), folderId, name, sort, Viewport.Home, GridSettings.Default, DateTimeOffset.UtcNow);
@@ -65,6 +79,26 @@ public sealed class InMemoryBoardRepository : IBoardRepository
         return Task.CompletedTask;
     }
 
+    public Task<IReadOnlyList<Block>> GetBlocksAsync(Guid boardId) =>
+        Task.FromResult<IReadOnlyList<Block>>(_blocks.Where(b => b.BoardId == boardId).ToList());
+
+    public Task UpsertBlocksAsync(IReadOnlyList<Block> blocks)
+    {
+        foreach (var block in blocks)
+        {
+            var i = _blocks.FindIndex(b => b.Id == block.Id);
+            if (i >= 0) _blocks[i] = block;
+            else _blocks.Add(block);
+        }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteBlocksAsync(IReadOnlyList<Guid> ids)
+    {
+        _blocks.RemoveAll(b => ids.Contains(b.Id));
+        return Task.CompletedTask;
+    }
+
     public Task DeleteFolderAsync(Guid id)
     {
         _folders.RemoveAll(f => f.Id == id);
@@ -74,6 +108,7 @@ public sealed class InMemoryBoardRepository : IBoardRepository
     public Task DeleteBoardAsync(Guid id)
     {
         _boards.RemoveAll(b => b.Id == id);
+        _blocks.RemoveAll(b => b.BoardId == id);
         return Task.CompletedTask;
     }
 }

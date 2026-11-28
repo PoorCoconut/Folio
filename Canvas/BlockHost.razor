@@ -1,0 +1,48 @@
+@using System.Globalization
+@inject BlockRegistry Registry
+
+@* The wrapper div is positioned by left/top/width/height so canvas.js can move it directly mid-drag. *@
+<div class="@("block kind-" + Block.Kind)"
+     data-id="@Block.Id"
+     data-locked="@(Block.Locked ? "true" : null)"
+     style="@StyleText">
+    @if (Registry.TryGet(Block.Kind, out var type))
+    {
+        <DynamicComponent Type="type.ViewComponent" Parameters="_parameters" />
+    }
+    else
+    {
+        <div class="block-missing">Unknown block type: @Block.Kind</div>
+    }
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Block Block { get; set; } = default!;
+
+    private Block? _rendered;
+    private Dictionary<string, object> _parameters = new();
+
+    private string StyleText
+    {
+        get
+        {
+            var s = $"left:{Px(Block.X)};top:{Px(Block.Y)};width:{Px(Block.W)};height:{Px(Block.H)};z-index:{Block.Z}";
+            if (Block.Rotation != 0)
+                s += $";transform:rotate({Block.Rotation.ToString("0.##", CultureInfo.InvariantCulture)}deg)";
+            return s;
+        }
+    }
+
+    private static string Px(double value) => value.ToString("0.##", CultureInfo.InvariantCulture) + "px";
+
+    protected override void OnParametersSet() =>
+        _parameters = new Dictionary<string, object> { ["Block"] = Block };
+
+    // Blocks are immutable records, so an unchanged reference means nothing to redraw.
+    protected override bool ShouldRender()
+    {
+        if (ReferenceEquals(_rendered, Block)) return false;
+        _rendered = Block;
+        return true;
+    }
+}

@@ -1,0 +1,111 @@
+/* ---- viewport and world ------------------------------------------------------------------ */
+
+.viewport {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background-color: var(--canvas);
+  outline: none;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+.viewport:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+.viewport[data-pan="ready"] { cursor: grab; }
+.viewport[data-pan="active"] { cursor: grabbing; }
+
+/* canvas.js sets --gs (cell size on screen) and --gx / --gy (where world 0,0 is). */
+.viewport.grid-dots {
+  background-image: radial-gradient(circle at center, var(--grid-ink) 1px, transparent 1.6px);
+  background-size: var(--gs, 24px) var(--gs, 24px);
+  background-position:
+    calc(var(--gx, 0px) - var(--gs, 24px) / 2)
+    calc(var(--gy, 0px) - var(--gs, 24px) / 2);
+}
+.viewport.grid-lines {
+  background-image:
+    linear-gradient(var(--grid-ink-faint) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-ink-faint) 1px, transparent 1px);
+  background-size: var(--gs, 24px) var(--gs, 24px);
+  background-position: var(--gx, 0px) var(--gy, 0px);
+}
+
+.world { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; }
+
+.block { position: absolute; box-sizing: border-box; }
+.block-missing {
+  position: absolute; inset: 0; display: grid; place-items: center;
+  border: 1px dashed var(--line-strong); color: var(--ink-dim); font-size: 13px; text-align: center; padding: 6px;
+}
+
+/* ---- sample block: the drafting convention for "something goes here" --------------------- */
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  background-color: var(--panel);
+  border: 1px solid var(--line-strong);
+  background-image:
+    linear-gradient(to top right, transparent calc(50% - 0.5px), var(--line) calc(50% - 0.5px), var(--line) calc(50% + 0.5px), transparent calc(50% + 0.5px)),
+    linear-gradient(to bottom right, transparent calc(50% - 0.5px), var(--line) calc(50% - 0.5px), var(--line) calc(50% + 0.5px), transparent calc(50% + 0.5px));
+}
+.placeholder-size {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  padding: 1px 7px;
+  background: var(--panel);
+  color: var(--ink-dim);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+/* ---- selection overlay (built by canvas.js, screen space) -------------------------------- */
+
+.overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.sel-layer { position: absolute; inset: 0; }
+
+.sel-box { position: absolute; border: 1px solid var(--accent); }
+.sel-box.is-locked { border-style: dashed; }
+.sel-bbox { position: absolute; border: 1px dashed var(--accent); opacity: 0.7; }
+
+.handle {
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  transform: translate(-50%, -50%);
+  background: var(--canvas);
+  border: 1px solid var(--accent);
+  pointer-events: auto;
+}
+.handle::after { content: ""; position: absolute; inset: -5px; }
+.handle:hover { background: var(--accent); }
+.h-nw, .h-se { cursor: nwse-resize; }
+.h-ne, .h-sw { cursor: nesw-resize; }
+.h-n, .h-s { cursor: ns-resize; }
+.h-e, .h-w { cursor: ew-resize; }
+
+/* Dimension lines: a hairline with end ticks and the measurement set into it. */
+.dim { position: absolute; color: var(--accent); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.dim span { position: absolute; background: var(--canvas); line-height: 1.2; white-space: nowrap; }
+
+.dim-h { height: 0; border-top: 1px solid currentColor; }
+.dim-h::before, .dim-h::after { content: ""; position: absolute; top: -4px; height: 7px; border-left: 1px solid currentColor; }
+.dim-h::before { left: 0; }
+.dim-h::after { right: 0; }
+.dim-h span { left: 50%; top: 0; transform: translate(-50%, -50%); padding: 0 6px; }
+
+.dim-v { width: 0; border-left: 1px solid currentColor; }
+.dim-v::before, .dim-v::after { content: ""; position: absolute; left: -4px; width: 7px; border-top: 1px solid currentColor; }
+.dim-v::before { top: 0; }
+.dim-v::after { bottom: 0; }
+.dim-v span { left: 0; top: 50%; transform: translate(-50%, -50%) rotate(180deg); padding: 6px 0; writing-mode: vertical-rl; }
+
+.marquee {
+  position: absolute;
+  display: none;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
+.marquee.is-on { display: block; }

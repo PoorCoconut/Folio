@@ -16,9 +16,9 @@ public static class ThemePresets
 {
     public static IReadOnlyList<ThemePreset> All { get; } =
     [
-        new("graphite", "Graphite", "#26282b", "#1f2124", "#5aa9e6"),
+        new("graphite", "Graphite", "#26282b", "#1f2124", "#8fb996"),
         new("slate", "Slate", "#232a33", "#1b2128", "#4cb8a8"),
-        new("vellum", "Vellum", "#dcdfe3", "#eceef0", "#2467b3"),
+        new("vellum", "Vellum", "#dcdfe3", "#eceef0", "#3f7d4e"),
         new("blueprint", "Blueprint", "#163253", "#102640", "#ffb454"),
     ];
 

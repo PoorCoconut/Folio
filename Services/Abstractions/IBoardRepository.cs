@@ -20,4 +20,8 @@ public interface IBoardRepository
 
     Task DeleteFolderAsync(Guid id);
     Task DeleteBoardAsync(Guid id);
+
+    Task<IReadOnlyList<Block>> GetBlocksAsync(Guid boardId);
+    Task UpsertBlocksAsync(IReadOnlyList<Block> blocks);
+    Task DeleteBlocksAsync(IReadOnlyList<Guid> ids);
 }

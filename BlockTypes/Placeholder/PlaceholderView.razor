@@ -1,0 +1,7 @@
+<div class="placeholder">
+    <span class="placeholder-size num">@Math.Round(Block.W) × @Math.Round(Block.H)</span>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Block Block { get; set; } = default!;
+}

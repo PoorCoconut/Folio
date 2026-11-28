@@ -2,7 +2,8 @@
 @inject WorkspaceState Workspace
 @inject SupabaseOptions Supabase
 
-@* Laid out like the title block on a drawing sheet: small label above, value below. *@
+@* Laid out like the title block on a drawing sheet: small label above, value below.
+   The Scale and Cursor values are written by canvas.js (ids tb-scale and tb-cursor). *@
 <footer class="titleblock" aria-label="Board status">
     <div class="tb-cell tb-name">
         <span class="tb-key">Board</span>
@@ -22,18 +23,30 @@
     </div>
 
     <div class="tb-cell">
+        <span class="tb-key">Snap</span>
+        <div class="seg" role="group" aria-label="Snap to grid">
+            <button aria-pressed="@(Snapping == true ? "true" : "false")"
+                    disabled="@(Workspace.ActiveBoard is null)"
+                    @onclick="() => Workspace.SetSnapAsync(true)">On</button>
+            <button aria-pressed="@(Snapping == false ? "true" : "false")"
+                    disabled="@(Workspace.ActiveBoard is null)"
+                    @onclick="() => Workspace.SetSnapAsync(false)">Off</button>
+        </div>
+    </div>
+
+    <div class="tb-cell">
         <span class="tb-key">Scale</span>
-        <span class="tb-val num">100%</span>
+        <span id="tb-scale" class="tb-val num">-</span>
     </div>
 
     <div class="tb-cell tb-cursor">
         <span class="tb-key">Cursor</span>
-        <span class="tb-val num">0, 0</span>
+        <span id="tb-cursor" class="tb-val num">-</span>
     </div>
 
     <div class="tb-cell">
         <span class="tb-key">Storage</span>
-        <span class="tb-val">@(Supabase.IsConfigured ? "Synced" : "Demo, not saved")</span>
+        <span class="tb-val">@StorageText</span>
     </div>
 </footer>
 
@@ -46,6 +59,18 @@
     ];
 
     private GridStyle? Current => Workspace.ActiveBoard?.Grid.Style;
+
+    private bool? Snapping => Workspace.ActiveBoard?.Grid.Snap;
+
+    private string StorageText => !Supabase.IsConfigured
+        ? "Demo, not saved"
+        : Workspace.ActiveSession?.State switch
+        {
+            SaveState.Pending => "Unsaved changes",
+            SaveState.Saving => "Saving",
+            SaveState.Failed => "Save failed",
+            _ => "Saved",
+        };
 
     protected override void OnInitialized() => Workspace.Changed += OnChanged;
 

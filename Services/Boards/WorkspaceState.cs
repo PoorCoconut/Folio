@@ -5,15 +5,20 @@ namespace Folio.Services;
 
 /// <summary>
 /// The shell's shared state: the board tree, which boards are open as tabs, which tab is active,
-/// and whether the sidebar is collapsed. Components listen to <see cref="Changed"/> and re-render.
+/// the live session (blocks, undo history) of each open board, and whether the sidebar is collapsed.
+/// Components listen to <see cref="Changed"/> and re-render.
 /// </summary>
 public sealed class WorkspaceState(IBoardRepository repo, NavigationManager nav)
 {
     private readonly List<Guid> _tabs = [];
     private readonly HashSet<Guid> _expanded = [];
+    private readonly Dictionary<Guid, Task<BoardSession>> _sessionTasks = new();
+    private readonly Dictionary<Guid, BoardSession> _sessions = new();
+    private readonly HashSet<Guid> _dirtyBoards = [];
     private List<Folder> _folders = [];
     private List<Board> _boards = [];
     private Task? _loading;
+    private CancellationTokenSource? _boardSaveCts;
 
     public event Action? Changed;
 
@@ -26,6 +31,9 @@ public sealed class WorkspaceState(IBoardRepository repo, NavigationManager nav)
     public Guid? ActiveBoardId { get; private set; }
 
     public Board? ActiveBoard => ActiveBoardId is { } id ? _boards.FirstOrDefault(b => b.Id == id) : null;
+
+    public BoardSession? ActiveSession =>
+        ActiveBoardId is { } id && _sessions.TryGetValue(id, out var s) ? s : null;
 
     public bool SidebarCollapsed { get; private set; }
 
@@ -41,6 +49,42 @@ public sealed class WorkspaceState(IBoardRepository repo, NavigationManager nav)
         _boards = (await repo.GetBoardsAsync()).ToList();
         foreach (var f in _folders) _expanded.Add(f.Id);
         Changed?.Invoke();
+    }
+
+    // ---- sessions -------------------------------------------------------------------------
+
+    /// <summary>The live contents of a board, loaded once and kept while its tab stays open.</summary>
+    public Task<BoardSession?> GetSessionAsync(Guid id) => GetSessionCoreAsync(id);
+
+    private async Task<BoardSession?> GetSessionCoreAsync(Guid id)
+    {
+        if (_boards.All(b => b.Id != id)) return null;
+        if (!_sessionTasks.TryGetValue(id, out var task))
+        {
+            task = LoadSessionAsync(id);
+            _sessionTasks[id] = task;
+        }
+        return await task;
+    }
+
+    private async Task<BoardSession> LoadSessionAsync(Guid id)
+    {
+        var session = await BoardSession.LoadAsync(id, repo);
+        session.StatusChanged += OnSessionStatus;
+        _sessions[id] = session;
+        return session;
+    }
+
+    private void OnSessionStatus() => Changed?.Invoke();
+
+    private void DisposeSession(Guid id)
+    {
+        _sessionTasks.Remove(id);
+        if (_sessions.Remove(id, out var session))
+        {
+            session.StatusChanged -= OnSessionStatus;
+            _ = session.CloseAsync();
+        }
     }
 
     // ---- tree -----------------------------------------------------------------------------
@@ -100,6 +144,7 @@ public sealed class WorkspaceState(IBoardRepository repo, NavigationManager nav)
         var index = _tabs.IndexOf(id);
         if (index < 0) return;
         _tabs.RemoveAt(index);
+        DisposeSession(id);
 
         if (ActiveBoardId == id)
         {
@@ -179,15 +224,58 @@ public sealed class WorkspaceState(IBoardRepository repo, NavigationManager nav)
 
     // ---- board settings -------------------------------------------------------------------
 
-    public async Task SetGridStyleAsync(GridStyle style)
+    public Task SetGridStyleAsync(GridStyle style) =>
+        UpdateActiveGridAsync(g => g with { Style = style });
+
+    public Task SetSnapAsync(bool snap) =>
+        UpdateActiveGridAsync(g => g with { Snap = snap });
+
+    private async Task UpdateActiveGridAsync(Func<GridSettings, GridSettings> change)
     {
         if (ActiveBoardId is not { } id) return;
         var i = _boards.FindIndex(b => b.Id == id);
         if (i < 0) return;
 
-        var next = _boards[i] with { Grid = _boards[i].Grid with { Style = style } };
+        var next = _boards[i] with { Grid = change(_boards[i].Grid) };
         _boards[i] = next;
         Changed?.Invoke();
         await repo.UpdateBoardAsync(next);
+    }
+
+    /// <summary>
+    /// Remembers where a board was panned and zoomed to. Saved quietly after a pause and
+    /// deliberately does not raise <see cref="Changed"/>, since panning must not re-render the shell.
+    /// </summary>
+    public void SetView(Guid id, Viewport view)
+    {
+        var i = _boards.FindIndex(b => b.Id == id);
+        if (i < 0) return;
+
+        _boards[i] = _boards[i] with { View = view };
+        _dirtyBoards.Add(id);
+
+        _boardSaveCts?.Cancel();
+        _boardSaveCts = new CancellationTokenSource();
+        _ = SaveBoardsLaterAsync(_boardSaveCts.Token);
+    }
+
+    private async Task SaveBoardsLaterAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(800, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        var ids = _dirtyBoards.ToList();
+        _dirtyBoards.Clear();
+        foreach (var id in ids)
+        {
+            var board = _boards.FirstOrDefault(b => b.Id == id);
+            if (board is not null) await repo.UpdateBoardAsync(board);
+        }
     }
 }

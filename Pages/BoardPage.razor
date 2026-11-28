@@ -4,10 +4,14 @@
 
 <PageTitle>@(Workspace.ActiveBoard?.Name ?? "Board") - Folio</PageTitle>
 
-@if (Workspace.ActiveBoard is { } board)
+@if (Workspace.ActiveBoard is { } board && _session is { } session && session.BoardId == board.Id)
 {
-    <div class="board-surface @GridClass(board)" style="--grid-size:@(board.Grid.Size)px">
-        <p class="board-note">Empty board. The canvas arrives in the next build.</p>
+    <BoardCanvas @key="board.Id" Board="board" Session="session" />
+}
+else if (_loading)
+{
+    <div class="empty-stage">
+        <p class="empty-hint">Opening board</p>
     </div>
 }
 else
@@ -22,22 +26,22 @@ else
 @code {
     [Parameter] public Guid Id { get; set; }
 
+    private BoardSession? _session;
+    private bool _loading = true;
+
     protected override async Task OnParametersSetAsync()
     {
+        _loading = true;
+        _session = null;
         await Workspace.EnsureLoadedAsync();
         Workspace.Activate(Id);
+        _session = await Workspace.GetSessionAsync(Id);
+        _loading = false;
     }
 
     protected override void OnInitialized() => Workspace.Changed += OnChanged;
 
     private void OnChanged() => InvokeAsync(StateHasChanged);
-
-    private static string GridClass(Board board) => board.Grid.Style switch
-    {
-        GridStyle.Dots => "grid-dots",
-        GridStyle.Lines => "grid-lines",
-        _ => "grid-none",
-    };
 
     public void Dispose() => Workspace.Changed -= OnChanged;
 }
