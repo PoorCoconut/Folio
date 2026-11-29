@@ -37,7 +37,7 @@ public sealed class InMemoryBoardRepository : IBoardRepository
 
     private static Block Label(Guid boardId, string text, double x, double y, double size, int z) =>
         new(Guid.NewGuid(), boardId, BlockKinds.Text, x, y, 320, Math.Ceiling(size * 1.3), 0, z, false,
-            new JsonObject { ["text"] = text, ["size"] = size });
+            new JsonObject { ["text"] = text, ["size"] = size, ["autoW"] = true });
 
     private static Board NewBoard(string name, Guid? folderId, int sort) =>
         new(Guid.NewGuid(), folderId, name, sort, Viewport.Home, GridSettings.Default, DateTimeOffset.UtcNow);

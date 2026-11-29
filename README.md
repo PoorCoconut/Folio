@@ -36,12 +36,19 @@ While both are empty, Folio runs in demo mode with in-memory sample boards.
 | Arrows, Shift + arrows | Nudge 1 px, nudge one grid cell |
 | Ctrl + Z, Ctrl + Y or Ctrl + Shift + Z | Undo, redo |
 | Ctrl + D, Delete | Duplicate, delete |
+| Shift + H, Shift + V | Flip an image or video horizontally, vertically |
 | Ctrl + A, F, Ctrl + 0 | Select all, fit view, reset view |
 
 Select a block to open the inspector: position, size, angle, opacity, flip, order, lock,
 and per-type controls (crop and grayscale for images, sound for video, font settings for text).
 The pencil in the status bar renames a board and edits its description.
 Trackpad mode (Preferences): scroll pans, pinch zooms.
+
+Inspector fields and the opacity slider update the board live. Each adjustment is one undo step.
+
+Text boxes hug their text: height always follows the content, and width never goes narrower than the
+longest word. A note made by double-clicking grows sideways as you type; dragging its side handle
+switches it to a fixed width that wraps.
 
 In this demo build, imported images and videos live in the browser and are gone on refresh.
 

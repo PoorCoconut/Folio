@@ -1,5 +1,7 @@
 @using System.Globalization
 
+@* Raises OnInput on every keystroke or arrow click, so the board updates as you type, and OnCommit
+   once when you finish (Enter, or leaving the field). *@
 <label class="field">
     <span class="field-label">@Label</span>
     <input type="number"
@@ -9,6 +11,7 @@
            max="@Max"
            step="@Step"
            disabled="@Disabled"
+           @oninput="Inputted"
            @onchange="Changed" />
 </label>
 
@@ -19,16 +22,27 @@
     [Parameter] public double? Max { get; set; }
     [Parameter] public double Step { get; set; } = 1;
     [Parameter] public bool Disabled { get; set; }
-    [Parameter] public EventCallback<double> OnChange { get; set; }
+    [Parameter] public EventCallback<double> OnInput { get; set; }
+    [Parameter] public EventCallback OnCommit { get; set; }
 
     private string Formatted => Math.Round(Value, 2).ToString("0.##", CultureInfo.InvariantCulture);
 
-    private async Task Changed(ChangeEventArgs e)
+    private bool TryRead(ChangeEventArgs e, out double v)
     {
-        if (!double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
+        if (!double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out v)) return false;
         if (Min is { } min) v = Math.Max(min, v);
         if (Max is { } max) v = Math.Min(max, v);
-        if (Math.Abs(v - Value) < 0.005) return;
-        await OnChange.InvokeAsync(v);
+        return true;
+    }
+
+    private async Task Inputted(ChangeEventArgs e)
+    {
+        if (TryRead(e, out var v)) await OnInput.InvokeAsync(v);
+    }
+
+    private async Task Changed(ChangeEventArgs e)
+    {
+        if (TryRead(e, out var v)) await OnInput.InvokeAsync(v);
+        await OnCommit.InvokeAsync();
     }
 }

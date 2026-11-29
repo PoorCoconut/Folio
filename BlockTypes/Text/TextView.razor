@@ -17,6 +17,8 @@
             var weight = Block.Num("weight", 400) >= 600 ? 700 : 400;
             var align = Block.Str("align") switch { "center" => "center", "right" => "right", _ => "left" };
             var s = $"font-size:{size.ToString("0.##", CultureInfo.InvariantCulture)}px;font-weight:{weight};text-align:{align}";
+            // Auto-width text never wraps by itself; fixed-width text wraps, even inside long words.
+            if (Block.Flag("autoW")) s += ";white-space:pre;overflow-wrap:normal";
             var color = Block.Str("color");
             if (color is not null && Hex.IsMatch(color)) s += $";color:{color}";
             return s;

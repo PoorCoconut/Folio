@@ -4,7 +4,7 @@
     <h3 class="insp-label">Text</h3>
 
     <div class="field-grid">
-        <NumberField Label="Size" Value="@Size" Min="6" Max="400" Step="1" OnChange="SetSize" />
+        <NumberField Label="Size" Value="@Size" Min="6" Max="400" Step="1" OnInput="SetSize" OnCommit="CommitSize" />
     </div>
 
     <div class="insp-row">
@@ -54,9 +54,11 @@
 
     private Task SetSize(double v)
     {
-        Context.Session.Update(Ids, b => b.WithData("size", Math.Clamp(v, 6, 400)));
+        Context.Session.Preview(Ids, b => b.WithData("size", Math.Clamp(v, 6, 400)));
         return Task.CompletedTask;
     }
+
+    private void CommitSize() => Context.Session.CommitPreview();
 
     private void SetWeight(double w) => Context.Session.Update(Ids, b => b.WithData("weight", w));
 

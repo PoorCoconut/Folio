@@ -215,11 +215,88 @@ export function create(vp, world, overlay, dotNet, opts) {
     return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
   }
 
+  // ---- text measuring -----------------------------------------------------------------
+  // A hidden element with the same font tells us how big a piece of text really is, so text
+  // blocks can hug their text. Layout sizes ignore the board's zoom, so they are world units.
+
+  let measurer = null;
+
+  function getMeasurer() {
+    if (!measurer) {
+      measurer = document.createElement('div');
+      measurer.className = 'text-measure';
+      overlay.appendChild(measurer); // JS-owned, so Blazor never sees it
+    }
+    return measurer;
+  }
+
+  /**
+   * natural: width of the text on one line per paragraph.
+   * longest: width of its longest unbreakable word, the narrowest the box may ever be.
+   * heightAt(w): height the text needs when laid out w wide.
+   */
+  function textMetrics(textEl, auto, text) {
+    const cs = getComputedStyle(textEl);
+    const m = getMeasurer();
+    Object.assign(m.style, {
+      fontSize: cs.fontSize,
+      fontWeight: cs.fontWeight,
+      fontFamily: cs.fontFamily,
+      lineHeight: cs.lineHeight,
+      letterSpacing: cs.letterSpacing,
+    });
+    const value = text === undefined ? textEl.textContent : text;
+    m.textContent = value.length ? value : ' ';
+
+    m.style.whiteSpace = 'pre';
+    m.style.overflowWrap = 'normal';
+    m.style.width = 'max-content';
+    const natural = Math.ceil(m.offsetWidth) + 2;
+
+    m.style.whiteSpace = 'normal';
+    m.style.width = 'min-content';
+    const longest = Math.ceil(m.offsetWidth) + 2;
+
+    return {
+      natural,
+      longest,
+      heightAt(w) {
+        m.style.whiteSpace = auto ? 'pre' : 'pre-wrap';
+        m.style.overflowWrap = auto ? 'normal' : 'anywhere';
+        m.style.width = auto ? 'max-content' : `${w}px`;
+        return Math.ceil(m.scrollHeight);
+      },
+    };
+  }
+
+  /** Text blocks always hug their text. Report any whose size is off so C# can correct it. */
+  function fitTextBlocks() {
+    if (st.mode) return;
+    const fixes = [];
+    for (const el of world.querySelectorAll('.block[data-kind="text"]')) {
+      if (el.dataset.editing) continue;
+      const textEl = el.querySelector('.text-content');
+      if (!textEl) continue;
+
+      const r = readRect(el);
+      const auto = el.dataset.autow === 'true';
+      const stamp = `${textEl.textContent}|${textEl.getAttribute('style')}|${auto}`;
+      if (el._fit === `${stamp}|${r.w}|${r.h}`) continue; // nothing changed since we last checked
+
+      const m = textMetrics(textEl, auto);
+      const w = auto ? m.natural : Math.max(r.w, m.longest);
+      const h = m.heightAt(w);
+      el._fit = `${stamp}|${w}|${h}`;
+      if (Math.abs(w - r.w) > 1 || Math.abs(h - r.h) > 1) fixes.push({ id: el.dataset.id, w, h });
+    }
+    if (fixes.length) call('OnTextFit', fixes);
+  }
+
   // ---- selection overlay (screen space, rebuilt whenever anything moves) ------------------
 
   function syncOverlay() {
     selLayer.replaceChildren();
-    if (!st.selection.size) return;
+    if (!st.selection.size || st.edit) return; // the text editor has its own outline
     const items = selectedItems();
     if (!items.length) return;
 
@@ -275,9 +352,12 @@ export function create(vp, world, overlay, dotNet, opts) {
       const sin = Math.sin(t);
       const at = (lx, ly) => ({ x: cx + lx * cos - ly * sin, y: cy + lx * sin + ly * cos });
 
-      const dirs = ['nw', 'ne', 'se', 'sw'];
-      if (s.w >= 40) dirs.push('n', 's');
-      if (s.h >= 40) dirs.push('w', 'e');
+      // Text hugs its text vertically, so it only gets side handles.
+      const dirs = one.kind === 'text' ? ['w', 'e'] : ['nw', 'ne', 'se', 'sw'];
+      if (one.kind !== 'text') {
+        if (s.w >= 40) dirs.push('n', 's');
+        if (s.h >= 40) dirs.push('w', 'e');
+      }
       for (const d of dirs) {
         const lx = d.includes('w') ? -s.w / 2 : d.includes('e') ? s.w / 2 : 0;
         const ly = d.includes('n') ? -s.h / 2 : d.includes('s') ? s.h / 2 : 0;
@@ -452,7 +532,9 @@ export function create(vp, world, overlay, dotNet, opts) {
     if (items.length !== 1 || items[0].locked) return;
     const it = items[0];
     const crop = st.cropId === it.id ? parseCrop(it.el) : null;
+    const textEl = it.kind === 'text' ? it.el.querySelector('.text-content') : null;
     st.mode = {
+      tm: textEl ? textMetrics(textEl, false) : null,
       type: 'resize',
       id: e.pointerId,
       sx: e.clientX,
@@ -532,8 +614,18 @@ export function create(vp, world, overlay, dotNet, opts) {
       else y2 = y1 + MIN_BLOCK;
     }
 
+    if (m.tm) {
+      // Text can never be narrower than its longest word, and its height always fits the text.
+      if (x2 - x1 < m.tm.longest) {
+        if (west) x1 = x2 - m.tm.longest;
+        else x2 = x1 + m.tm.longest;
+      }
+      y1 = -h / 2;
+      y2 = y1 + m.tm.heightAt(x2 - x1);
+    }
+
     // Corners keep the block's proportions unless Shift is held (never in crop mode).
-    if (m.dir.length === 2 && !e.shiftKey && !m.crop) {
+    if (m.dir.length === 2 && !e.shiftKey && !m.crop && !m.tm) {
       const s = Math.max((x2 - x1) / w, (y2 - y1) / h, MIN_BLOCK / w, MIN_BLOCK / h);
       const nw = w * s;
       const nh = h * s;
@@ -781,7 +873,30 @@ export function create(vp, world, overlay, dotNet, opts) {
   }
 
   // ---- text editing ---------------------------------------------------------------------
-  // A textarea floats over the block while editing. The block's own text stays Blazor's.
+  // A textarea floats over the block while editing and grows as you type. The block's own
+  // text stays Blazor's; it is updated when the edit is committed.
+
+  function sizeEditor() {
+    const ed = st.edit;
+    if (!ed) return;
+    const { ta } = ed;
+    const value = ta.value.endsWith('\n') ? ta.value + '\u200b' : ta.value;
+
+    // What the finished block will measure (world units), reported to C# on commit.
+    const m = textMetrics(ed.textEl, ed.auto, value);
+    const minAuto = parseFloat(getComputedStyle(ed.textEl).fontSize) * 2;
+    ed.w = ed.auto ? Math.max(m.natural, minAuto) : Math.max(ed.rect.w, m.longest);
+    ed.h = m.heightAt(ed.w);
+
+    // What the editor itself needs on screen, so what you type is always fully visible.
+    ta.style.width = px(ed.w * st.z);
+    ta.style.height = '0px';
+    if (ed.auto) {
+      ta.style.width = '0px';
+      ta.style.width = px(Math.max(ed.w * st.z, ta.scrollWidth + 2));
+    }
+    ta.style.height = px(Math.max(ed.h * st.z, ta.scrollHeight));
+  }
 
   function beginTextEdit(id, isNew) {
     const el = blockEl(id);
@@ -794,28 +909,31 @@ export function create(vp, world, overlay, dotNet, opts) {
     const s = toScreen(r);
     const cs = getComputedStyle(textEl);
     const lineHeight = parseFloat(cs.lineHeight);
+    const auto = el.dataset.autow === 'true';
 
     const ta = document.createElement('textarea');
     ta.className = 'text-editor';
     ta.value = textEl.textContent;
     ta.spellcheck = false;
+    ta.wrap = auto ? 'off' : 'soft';
     Object.assign(ta.style, {
       left: px(s.x),
       top: px(s.y),
-      width: px(s.w),
-      height: px(s.h),
       fontSize: px(parseFloat(cs.fontSize) * st.z),
       fontWeight: cs.fontWeight,
       textAlign: cs.textAlign,
       color: cs.color,
       lineHeight: Number.isFinite(lineHeight) ? px(lineHeight * st.z) : '1.3',
+      whiteSpace: auto ? 'pre' : 'pre-wrap',
+      overflowWrap: auto ? 'normal' : 'anywhere',
       transform: r.r ? `rotate(${r.r}deg)` : '',
     });
 
-    const original = textEl.textContent;
-    st.edit = { id, el, ta, original, isNew: !!isNew, cancelled: false };
+    st.edit = { id, el, textEl, ta, auto, rect: r, w: r.w, h: r.h, original: textEl.textContent, isNew: !!isNew, cancelled: false };
     el.dataset.editing = 'true';
+    syncOverlay(); // hides the selection box; the editor has its own outline
 
+    ta.addEventListener('input', sizeEditor);
     ta.addEventListener('keydown', (ev) => {
       if (ev.key === 'Escape') {
         ev.preventDefault();
@@ -831,6 +949,7 @@ export function create(vp, world, overlay, dotNet, opts) {
     ta.addEventListener('dblclick', (ev) => ev.stopPropagation());
 
     overlay.appendChild(ta);
+    sizeEditor();
     ta.focus();
     ta.select();
   }
@@ -841,15 +960,15 @@ export function create(vp, world, overlay, dotNet, opts) {
     st.edit = null; // first, so the blur caused by removing the textarea does nothing
 
     const value = ed.ta.value;
-    const needed = Math.ceil(ed.ta.scrollHeight / st.z);
     ed.ta.remove();
     delete ed.el.dataset.editing;
 
     if (commit && !ed.cancelled) {
-      if (value !== ed.original || ed.isNew) call('OnTextEdited', ed.id, value, needed);
+      if (value !== ed.original || ed.isNew) call('OnTextEdited', ed.id, value, ed.w, ed.h);
     } else if (ed.isNew) {
-      call('OnTextEdited', ed.id, '', 0); // an abandoned new note is removed
+      call('OnTextEdited', ed.id, '', 0, 0); // an abandoned new note is removed
     }
+    syncOverlay();
     vp.focus({ preventScroll: true });
   }
 
@@ -903,6 +1022,12 @@ export function create(vp, world, overlay, dotNet, opts) {
         default:
           return;
       }
+    }
+
+    if (e.shiftKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
+      e.preventDefault();
+      if (st.selection.size) call('OnFlip', selectedIds(), e.code === 'KeyH' ? 'flipH' : 'flipV');
+      return;
     }
 
     if (key === 'Delete' || key === 'Backspace') {
@@ -1200,6 +1325,7 @@ export function create(vp, world, overlay, dotNet, opts) {
     refresh() {
       syncOverlay();
       syncVideos();
+      fitTextBlocks();
       scheduleLod();
     },
 

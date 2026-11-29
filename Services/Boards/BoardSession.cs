@@ -26,6 +26,7 @@ public sealed class BoardSession
     private readonly List<Edit> _redo = [];
     private List<Block>? _sorted;
     private CancellationTokenSource? _saveCts;
+    private Dictionary<Guid, Block>? _previewBase;
 
     private BoardSession(Guid boardId, IBoardRepository repo, IEnumerable<Block> blocks)
     {
@@ -144,6 +145,79 @@ public sealed class BoardSession
         Apply(before, after);
     }
 
+    /// <summary>
+    /// Shows a change straight away without recording it. Call repeatedly while a slider or number
+    /// field is being adjusted, then <see cref="CommitPreview"/> once to make it a single undo step.
+    /// </summary>
+    public void Preview(IEnumerable<Guid> ids, Func<Block, Block> change)
+    {
+        var changed = false;
+        foreach (var id in ids)
+        {
+            if (!_blocks.TryGetValue(id, out var b)) continue;
+            var next = change(b);
+            if (next == b) continue;
+
+            _previewBase ??= new Dictionary<Guid, Block>();
+            _previewBase.TryAdd(id, b);
+            _blocks[id] = next;
+            changed = true;
+        }
+
+        if (!changed) return;
+        _sorted = null;
+        Changed?.Invoke();
+    }
+
+    /// <summary>Turns whatever <see cref="Preview"/> has shown into one undoable edit.</summary>
+    public void CommitPreview()
+    {
+        if (_previewBase is null) return;
+        var original = _previewBase;
+        _previewBase = null;
+
+        var before = new List<Block>();
+        var after = new List<Block>();
+        foreach (var (id, was) in original)
+        {
+            if (!_blocks.TryGetValue(id, out var now) || now == was) continue;
+            before.Add(was);
+            after.Add(now);
+        }
+        if (before.Count == 0) return;
+
+        var edit = new Edit(before, after);
+        _undo.Add(edit);
+        if (_undo.Count > HistoryLimit) _undo.RemoveAt(0);
+        _redo.Clear();
+        AfterChange(edit);
+    }
+
+    /// <summary>
+    /// Adjusts block sizes that the browser measured (text hugging its content). Not an undo step:
+    /// it is a consequence of the content, so it follows undo and redo by itself.
+    /// </summary>
+    public void AutoSize(IEnumerable<(Guid Id, double W, double H)> sizes)
+    {
+        var changed = false;
+        foreach (var (id, w, h) in sizes)
+        {
+            if (!_blocks.TryGetValue(id, out var b)) continue;
+            if (Math.Abs(b.W - w) < 0.5 && Math.Abs(b.H - h) < 0.5) continue;
+
+            var next = b with { W = w, H = h };
+            _blocks[id] = next;
+            _dirty[id] = next;
+            _deleted.Remove(id);
+            changed = true;
+        }
+
+        if (!changed) return;
+        _sorted = null;
+        Changed?.Invoke();
+        ScheduleSave();
+    }
+
     public void Add(IEnumerable<Block> blocks) => Apply([], blocks.ToList());
 
     public void Remove(IEnumerable<Guid> ids)
@@ -165,6 +239,7 @@ public sealed class BoardSession
 
     public bool Undo()
     {
+        CommitPreview();
         if (_undo.Count == 0) return false;
         var edit = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
@@ -176,6 +251,7 @@ public sealed class BoardSession
 
     public bool Redo()
     {
+        CommitPreview();
         if (_redo.Count == 0) return false;
         var edit = _redo[^1];
         _redo.RemoveAt(_redo.Count - 1);
@@ -187,6 +263,7 @@ public sealed class BoardSession
 
     private void Apply(IReadOnlyList<Block> removed, IReadOnlyList<Block> added)
     {
+        CommitPreview();
         if (removed.Count == 0 && added.Count == 0) return;
 
         var edit = new Edit(removed, added);
@@ -277,6 +354,7 @@ public sealed class BoardSession
     /// <summary>Called when the tab closes: stop waiting and save now.</summary>
     public async Task CloseAsync()
     {
+        CommitPreview();
         _saveCts?.Cancel();
         await FlushAsync();
     }

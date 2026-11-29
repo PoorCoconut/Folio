@@ -11,6 +11,9 @@ public sealed record CropDto(string Id, double X, double Y, double W, double H, 
 
 public sealed record RotateDto(string Id, double Rotation);
 
+/// <summary>The size a text block needs to hold its text, as measured by the browser.</summary>
+public sealed record FitDto(string Id, double W, double H);
+
 /// <summary>One imported thing. Images and videos carry URLs; text carries its text.</summary>
 public sealed record IngestItemDto(
     string Kind,

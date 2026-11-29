@@ -9,7 +9,10 @@
            muted="@Muted"
            data-muted="@(Muted ? "true" : "false")"
            draggable="false"></video>
-    <button class="play-btn" tabindex="-1" aria-label="Play or pause"><Icon Name="play" Size="20" /></button>
+    <button class="play-btn" tabindex="-1" aria-label="Play or pause">
+        <span class="play-glyph"><Icon Name="play" Size="20" /></span>
+        <span class="pause-glyph"><Icon Name="pause" Size="20" /></span>
+    </button>
 </div>
 
 @code {

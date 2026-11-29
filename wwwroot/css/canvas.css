@@ -123,8 +123,17 @@
   border-radius: 50%;
 }
 .play-btn .icon { margin-left: 2px; }
+.play-btn .pause-glyph { display: none; }
+.play-btn .pause-glyph .icon { margin-left: 0; }
+
+/* While playing, the button becomes a pause button and tucks away until you point at the video. */
 .block[data-playing] .play-btn { opacity: 0; transition: opacity 120ms; }
 .block[data-playing]:hover .play-btn { opacity: 1; }
+.block[data-playing] .play-btn .play-glyph { display: none; }
+.block[data-playing] .play-btn .pause-glyph { display: block; }
+@media (hover: none) {
+  .block[data-playing] .play-btn { opacity: 1; }
+}
 
 .text-content {
   position: absolute;
@@ -267,4 +276,16 @@
   border: 1px solid var(--line-strong);
   border-left: 2px solid var(--accent);
   z-index: 30;
+}
+
+/* Hidden element canvas.js uses to measure how big text is. */
+.text-measure {
+  position: absolute;
+  left: 0;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }

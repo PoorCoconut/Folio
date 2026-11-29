@@ -207,8 +207,26 @@
         Session.Move(items.Select(i => (Guid.Parse(i.Id), i.X, i.Y)).ToList());
 
     [JSInvokable]
-    public void OnResized(RectDto[] items) =>
-        Session.Resize(items.Select(i => (Guid.Parse(i.Id), i.X, i.Y, i.W, i.H)).ToList());
+    public void OnResized(RectDto[] items)
+    {
+        var plain = new List<(Guid, double, double, double, double)>();
+        foreach (var item in items)
+        {
+            if (!Guid.TryParse(item.Id, out var id)) continue;
+
+            if (Session.Get(id) is { Kind: BlockKinds.Text, Locked: false })
+            {
+                // Dragging a side handle sets a width yourself, so the box stops growing sideways as you type.
+                var rect = item;
+                Session.Update([id], b => (b with { X = rect.X, Y = rect.Y, W = rect.W, H = rect.H }).WithData("autoW", false));
+            }
+            else
+            {
+                plain.Add((id, item.X, item.Y, item.W, item.H));
+            }
+        }
+        if (plain.Count > 0) Session.Resize(plain);
+    }
 
     [JSInvokable]
     public void OnCropped(CropDto crop)
@@ -241,7 +259,7 @@
     }
 
     [JSInvokable]
-    public void OnTextEdited(string id, string text, double needed)
+    public void OnTextEdited(string id, string text, double width, double height)
     {
         if (!Guid.TryParse(id, out var guid)) return;
 
@@ -252,11 +270,25 @@
         }
 
         Session.Update([guid], b =>
-        {
-            var size = b.Num("size", TextBlockType.DefaultSize);
-            var height = needed > 0 ? Math.Ceiling(Math.Max(needed, size * 1.3)) : b.H;
-            return (b with { H = height }).WithData("text", text);
-        });
+            (b with { W = width > 0 ? width : b.W, H = height > 0 ? height : b.H }).WithData("text", text));
+    }
+
+    /// <summary>The browser measured what size some text blocks need. Applied quietly, without an undo step.</summary>
+    [JSInvokable]
+    public void OnTextFit(FitDto[] items) =>
+        Session.AutoSize(items.Select(i => (Guid.Parse(i.Id), i.W, i.H)).ToList());
+
+    [JSInvokable]
+    public void OnFlip(string[] ids, string axis)
+    {
+        if (axis is not ("flipH" or "flipV")) return;
+        var flippable = ToGuids(ids)
+            .Select(id => Session.Get(id))
+            .OfType<Block>()
+            .Where(b => !b.Locked && (b.Kind == BlockKinds.Image || b.Kind == BlockKinds.Video))
+            .Select(b => b.Id)
+            .ToList();
+        if (flippable.Count > 0) ToggleFlag(flippable, axis);
     }
 
     [JSInvokable]
@@ -404,8 +436,8 @@
         if (media)
         {
             items.Add(MenuItem.Sep);
-            items.Add(new MenuItem("Flip horizontal", "", () => Run(() => ToggleFlag(ids, "flipH")), locked));
-            items.Add(new MenuItem("Flip vertical", "", () => Run(() => ToggleFlag(ids, "flipV")), locked));
+            items.Add(new MenuItem("Flip horizontal", "Shift+H", () => Run(() => ToggleFlag(ids, "flipH")), locked));
+            items.Add(new MenuItem("Flip vertical", "Shift+V", () => Run(() => ToggleFlag(ids, "flipV")), locked));
             items.Add(new MenuItem("Toggle grayscale", "", () => Run(() => ToggleFlag(ids, "grayscale")), locked));
         }
 
@@ -436,7 +468,7 @@
 
     private void CreateTextAt(double x, double y)
     {
-        var block = TextBlockType.Create(Board.Id, "", SnapValue(x), SnapValue(y), Session.NextZ);
+        var block = TextBlockType.Create(Board.Id, "", SnapValue(x), SnapValue(y), Session.NextZ, autoWidth: true);
         Session.Add([block]);
         _selection = [block.Id];
         _pendingSelection = _selection;

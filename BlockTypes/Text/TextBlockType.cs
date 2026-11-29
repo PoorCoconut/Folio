@@ -13,10 +13,16 @@ public sealed class TextBlockType : IBlockType
     public Type ViewComponent => typeof(TextView);
     public Type? InspectorComponent => typeof(TextInspector);
 
-    public static Block Create(Guid boardId, string text, double x, double y, int z, double size = DefaultSize)
+    /// <param name="autoWidth">
+    /// True for a note typed on the board: the box grows sideways as you type. False for pasted text,
+    /// which wraps at a fixed width. Dragging a side handle turns auto width off.
+    /// </param>
+    public static Block Create(Guid boardId, string text, double x, double y, int z, double size = DefaultSize, bool autoWidth = false)
     {
         var lines = Math.Max(1, text.Split('\n').Length);
         var data = new JsonObject { ["text"] = text, ["size"] = size };
-        return new Block(Guid.NewGuid(), boardId, BlockKinds.Text, x, y, DefaultWidth, Math.Ceiling(size * 1.3 * lines), 0, z, false, data);
+        if (autoWidth) data["autoW"] = true;
+        var width = autoWidth ? Math.Ceiling(size * 2) : DefaultWidth;
+        return new Block(Guid.NewGuid(), boardId, BlockKinds.Text, x, y, width, Math.Ceiling(size * 1.3 * lines), 0, z, false, data);
     }
 }
