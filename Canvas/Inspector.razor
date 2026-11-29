@@ -15,14 +15,18 @@
         <section class="insp-section">
             <h3 class="insp-label">Position and size</h3>
             <div class="field-grid">
-                <NumberField Label="X" Value="one.X" Disabled="@Locked" OnChange="SetX" />
-                <NumberField Label="Y" Value="one.Y" Disabled="@Locked" OnChange="SetY" />
-                <NumberField Label="W" Value="one.W" Min="1" Disabled="@Locked" OnChange="SetW" />
-                <NumberField Label="H" Value="one.H" Min="1" Disabled="@Locked" OnChange="SetH" />
+                <NumberField Label="X" Value="one.X" Disabled="@Locked" OnInput="SetX" OnCommit="Commit" />
+                <NumberField Label="Y" Value="one.Y" Disabled="@Locked" OnInput="SetY" OnCommit="Commit" />
+                <NumberField Label="W" Value="one.W" Min="1" Disabled="@Locked" OnInput="SetW" OnCommit="Commit" />
+                <NumberField Label="H" Value="one.H" Min="1" Disabled="@(Locked || one.Kind == BlockKinds.Text)" OnInput="SetH" OnCommit="Commit" />
             </div>
             <div class="field-grid">
-                <NumberField Label="Angle" Value="one.Rotation" Step="1" Disabled="@Locked" OnChange="SetRotation" />
+                <NumberField Label="Angle" Value="one.Rotation" Step="1" Disabled="@Locked" OnInput="SetRotation" OnCommit="CommitRotation" />
             </div>
+            @if (one.Kind == BlockKinds.Text)
+            {
+                <p class="note">Text boxes hug their text, so the height follows it.</p>
+            }
         </section>
     }
 
@@ -30,17 +34,17 @@
         <h3 class="insp-label">Appearance</h3>
         <label class="field field-wide">
             <span class="field-label">Opacity</span>
-            <input type="range" class="field-range" min="0" max="100" step="1" value="@OpacityPct" @onchange="OnOpacity" />
+            <input type="range" class="field-range" min="0" max="100" step="1" value="@OpacityPct" @oninput="OnOpacityInput" @onchange="OnOpacityCommit" />
             <span class="field-value num">@OpacityPct%</span>
         </label>
 
         @if (CanFlip)
         {
             <div class="btn-row">
-                <button class="btn" aria-pressed="@(AllFlag("flipH") ? "true" : "false")" @onclick='() => ToggleFlip("flipH")'>
+                <button class="btn" title="Shift+H" aria-pressed="@(AllFlag("flipH") ? "true" : "false")" @onclick='() => ToggleFlip("flipH")'>
                     <Icon Name="flip-h" />Flip horizontal
                 </button>
-                <button class="btn" aria-pressed="@(AllFlag("flipV") ? "true" : "false")" @onclick='() => ToggleFlip("flipV")'>
+                <button class="btn" title="Shift+V" aria-pressed="@(AllFlag("flipV") ? "true" : "false")" @onclick='() => ToggleFlip("flipV")'>
                     <Icon Name="flip-v" />Flip vertical
                 </button>
             </div>
@@ -113,23 +117,57 @@
 
     private void Apply(Func<Block, Block> change) => Context.Session.Update(Ids, change);
 
-    private Task SetX(double v) { Apply(b => b with { X = v }); return Task.CompletedTask; }
-    private Task SetY(double v) { Apply(b => b with { Y = v }); return Task.CompletedTask; }
-    private Task SetW(double v) { Apply(b => b with { W = Math.Max(1, v) }); return Task.CompletedTask; }
-    private Task SetH(double v) { Apply(b => b with { H = Math.Max(1, v) }); return Task.CompletedTask; }
+    // Live edits: shown at once, recorded as a single undo step when the field or slider is released.
+    private void Live(Func<Block, Block> change) => Context.Session.Preview(Ids, change);
 
-    private Task SetRotation(double v)
+    private void Commit() => Context.Session.CommitPreview();
+
+    private Task SetX(double v) { Live(b => b with { X = v }); return Task.CompletedTask; }
+    private Task SetY(double v) { Live(b => b with { Y = v }); return Task.CompletedTask; }
+
+    private Task SetW(double v)
     {
-        var r = Math.Round(((v % 360) + 360) % 360, 1);
-        Apply(b => b with { Rotation = r });
+        // Setting a width yourself turns off "grow as I type" for text.
+        Live(b =>
+        {
+            var next = b with { W = Math.Max(1, v) };
+            return b.Kind == BlockKinds.Text ? next.WithData("autoW", false) : next;
+        });
         return Task.CompletedTask;
     }
 
-    private void OnOpacity(ChangeEventArgs e)
+    private Task SetH(double v) { Live(b => b with { H = Math.Max(1, v) }); return Task.CompletedTask; }
+
+    private Task SetRotation(double v)
     {
-        if (!double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct)) return;
-        var value = Math.Clamp(pct, 0, 100) / 100.0;
-        Apply(b => b.WithData("opacity", value));
+        Live(b => b with { Rotation = Math.Clamp(v, -3600, 3600) });
+        return Task.CompletedTask;
+    }
+
+    private void CommitRotation()
+    {
+        // Tidy the angle into 0 to 360 once typing is done, so the field never jumps while typing.
+        Live(b => b with { Rotation = Math.Round(((b.Rotation % 360) + 360) % 360, 1) });
+        Commit();
+    }
+
+    private static bool TryPct(ChangeEventArgs e, out double fraction)
+    {
+        fraction = 0;
+        if (!double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pct)) return false;
+        fraction = Math.Clamp(pct, 0, 100) / 100.0;
+        return true;
+    }
+
+    private void OnOpacityInput(ChangeEventArgs e)
+    {
+        if (TryPct(e, out var f)) Live(b => b.WithData("opacity", f));
+    }
+
+    private void OnOpacityCommit(ChangeEventArgs e)
+    {
+        if (TryPct(e, out var f)) Live(b => b.WithData("opacity", f));
+        Commit();
     }
 
     private void ToggleFlip(string key)
