@@ -1,9 +1,13 @@
 @using System.Globalization
 @inject BlockRegistry Registry
 
-@* The wrapper div is positioned by left/top/width/height so canvas.js can move it directly mid-drag. *@
+@* The wrapper div is positioned by left/top/width/height so canvas.js can move it directly mid-drag.
+   data-* attributes tell canvas.js what the block is; it never touches class or transform. *@
 <div class="@("block kind-" + Block.Kind)"
      data-id="@Block.Id"
+     data-kind="@Block.Kind"
+     data-rot="@Rot"
+     data-crop="@CropAttr"
      data-locked="@(Block.Locked ? "true" : null)"
      style="@StyleText">
     @if (Registry.TryGet(Block.Kind, out var type))
@@ -22,13 +26,32 @@
     private Block? _rendered;
     private Dictionary<string, object> _parameters = new();
 
+    private string Rot => Block.Rotation.ToString("0.##", CultureInfo.InvariantCulture);
+
+    private string? CropAttr
+    {
+        get
+        {
+            if (Block.Kind != BlockKinds.Image) return null;
+            var c = Folio.BlockTypes.Image.ImageCrop.Of(Block);
+            return string.Create(CultureInfo.InvariantCulture, $"{c.X:0.####},{c.Y:0.####},{c.W:0.####},{c.H:0.####}");
+        }
+    }
+
     private string StyleText
     {
         get
         {
             var s = $"left:{Px(Block.X)};top:{Px(Block.Y)};width:{Px(Block.W)};height:{Px(Block.H)};z-index:{Block.Z}";
-            if (Block.Rotation != 0)
-                s += $";transform:rotate({Block.Rotation.ToString("0.##", CultureInfo.InvariantCulture)}deg)";
+
+            var flipX = Block.Flag("flipH") ? -1 : 1;
+            var flipY = Block.Flag("flipV") ? -1 : 1;
+            if (Block.Rotation != 0 || flipX < 0 || flipY < 0)
+                s += $";transform:rotate({Rot}deg) scale({flipX},{flipY})";
+
+            var opacity = Math.Clamp(Block.Num("opacity", 1), 0, 1);
+            if (opacity < 1) s += $";opacity:{opacity.ToString("0.##", CultureInfo.InvariantCulture)}";
+            if (Block.Flag("grayscale")) s += ";filter:grayscale(1)";
             return s;
         }
     }

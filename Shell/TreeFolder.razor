@@ -28,6 +28,12 @@
             <span class="tree-label">@Folder.Name</span>
         </button>
         <button class="icon-btn row-action"
+                title="Rename"
+                aria-label="Rename @Folder.Name"
+                @onclick="() => Workspace.BeginRename(Folder.Id)">
+            <Icon Name="pencil" />
+        </button>
+        <button class="icon-btn row-action"
                 title="New board in this folder"
                 aria-label="New board in @Folder.Name"
                 @onclick="() => Workspace.CreateBoardAsync(Folder.Id)">

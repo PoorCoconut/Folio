@@ -224,6 +224,22 @@ public sealed class WorkspaceState(IBoardRepository repo, NavigationManager nav)
 
     // ---- board settings -------------------------------------------------------------------
 
+    public async Task UpdateBoardDetailsAsync(Guid id, string name, string? description)
+    {
+        var i = _boards.FindIndex(b => b.Id == id);
+        if (i < 0) return;
+
+        name = name.Trim();
+        if (name.Length == 0) name = _boards[i].Name;
+        description = string.IsNullOrWhiteSpace(description) ? null : description.Trim();
+        if (_boards[i].Name == name && _boards[i].Description == description) return;
+
+        var next = _boards[i] with { Name = name, Description = description, UpdatedAt = DateTimeOffset.UtcNow };
+        _boards[i] = next;
+        Changed?.Invoke();
+        await repo.UpdateBoardAsync(next);
+    }
+
     public Task SetGridStyleAsync(GridStyle style) =>
         UpdateActiveGridAsync(g => g with { Style = style });
 

@@ -1,0 +1,41 @@
+<section class="insp-section">
+    <h3 class="insp-label">Image</h3>
+
+    <label class="check">
+        <input type="checkbox" checked="@Gray" @onchange="ToggleGray" />
+        Grayscale
+    </label>
+
+    <div class="btn-row">
+        <button class="btn @(Context.CropActive ? "is-primary" : "")" disabled="@(!CanCrop)" @onclick="Context.ToggleCrop">
+            <Icon Name="crop" />@(Context.CropActive ? "Done cropping" : "Crop")
+        </button>
+        <button class="btn" disabled="@(!Cropped)" @onclick="Reset">Reset crop</button>
+    </div>
+
+    <div class="btn-row">
+        <button class="btn" disabled="@Locked" @onclick="Original">Original size</button>
+    </div>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public InspectorContext Context { get; set; } = default!;
+
+    private IReadOnlyList<Block> Blocks => Context.Blocks;
+    private IReadOnlyList<Guid> Ids => Blocks.Select(b => b.Id).ToList();
+
+    private bool Locked => Blocks.All(b => b.Locked);
+    private bool Gray => Blocks.All(b => b.Flag("grayscale"));
+    private bool CanCrop => Blocks.Count == 1 && !Blocks[0].Locked;
+    private bool Cropped => Blocks.Any(b => !ImageCrop.Of(b).IsFull) && !Locked;
+
+    private void ToggleGray()
+    {
+        var on = !Gray;
+        Context.Session.Update(Ids, b => b.WithData("grayscale", on));
+    }
+
+    private void Reset() => Context.Session.Update(Ids, ImageBlockType.ResetCrop);
+
+    private void Original() => Context.Session.Update(Ids, ImageBlockType.OriginalSize);
+}

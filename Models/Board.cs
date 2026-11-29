@@ -20,4 +20,5 @@ public sealed record Board(
     int SortOrder,
     Viewport View,
     GridSettings Grid,
-    DateTimeOffset UpdatedAt);
+    DateTimeOffset UpdatedAt,
+    string? Description = null);

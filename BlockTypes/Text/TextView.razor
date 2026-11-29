@@ -1,0 +1,25 @@
+@using System.Globalization
+@using System.Text.RegularExpressions
+
+@* The text is Blazor's. While you edit, canvas.js floats a textarea over the block and hides this. *@
+<div class="text-content" style="@TextStyle">@Block.Str("text")</div>
+
+@code {
+    private static readonly Regex Hex = new("^#[0-9a-fA-F]{6}$");
+
+    [Parameter, EditorRequired] public Block Block { get; set; } = default!;
+
+    private string TextStyle
+    {
+        get
+        {
+            var size = Math.Clamp(Block.Num("size", TextBlockType.DefaultSize), 6, 400);
+            var weight = Block.Num("weight", 400) >= 600 ? 700 : 400;
+            var align = Block.Str("align") switch { "center" => "center", "right" => "right", _ => "left" };
+            var s = $"font-size:{size.ToString("0.##", CultureInfo.InvariantCulture)}px;font-weight:{weight};text-align:{align}";
+            var color = Block.Str("color");
+            if (color is not null && Hex.IsMatch(color)) s += $";color:{color}";
+            return s;
+        }
+    }
+}

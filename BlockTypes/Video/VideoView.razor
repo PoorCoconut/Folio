@@ -1,0 +1,23 @@
+@* Nothing downloads until the play button is clicked (preload="none"). canvas.js handles the click. *@
+<div class="media-frame">
+    <video class="media-video"
+           src="@Src"
+           poster="@Poster"
+           preload="none"
+           loop
+           playsinline
+           muted="@Muted"
+           data-muted="@(Muted ? "true" : "false")"
+           draggable="false"></video>
+    <button class="play-btn" tabindex="-1" aria-label="Play or pause"><Icon Name="play" Size="20" /></button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Block Block { get; set; } = default!;
+
+    private string Src => BlockSizing.SafeUrl(Block.Str("src"));
+    private string Poster => BlockSizing.SafeUrl(Block.Str("poster"));
+
+    // Muted unless the person turned sound on.
+    private bool Muted => !Block.Flag("sound");
+}

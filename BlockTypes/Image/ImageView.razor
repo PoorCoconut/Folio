@@ -1,0 +1,38 @@
+@using System.Globalization
+
+@* canvas.js swaps src between the thumbnail and the full picture as you zoom (data-thumb / data-full). *@
+<div class="media-frame">
+    <img class="media-img"
+         src="@Thumb"
+         data-thumb="@Thumb"
+         data-full="@Full"
+         alt="@Block.Str("name")"
+         draggable="false"
+         style="@ImgStyle" />
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Block Block { get; set; } = default!;
+
+    private string Full => BlockSizing.SafeUrl(Block.Str("src"));
+
+    private string Thumb
+    {
+        get
+        {
+            var t = BlockSizing.SafeUrl(Block.Str("thumb"));
+            return t.Length > 0 ? t : Full;
+        }
+    }
+
+    private string ImgStyle
+    {
+        get
+        {
+            var c = ImageCrop.Of(Block);
+            return $"left:{Pct(-c.X / c.W)};top:{Pct(-c.Y / c.H)};width:{Pct(1 / c.W)};height:{Pct(1 / c.H)}";
+        }
+    }
+
+    private static string Pct(double v) => (v * 100).ToString("0.####", CultureInfo.InvariantCulture) + "%";
+}

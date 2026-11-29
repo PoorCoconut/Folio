@@ -5,9 +5,26 @@
 @* Laid out like the title block on a drawing sheet: small label above, value below.
    The Scale and Cursor values are written by canvas.js (ids tb-scale and tb-cursor). *@
 <footer class="titleblock" aria-label="Board status">
-    <div class="tb-cell tb-name">
+    <div class="tb-cell tb-name" title="@Workspace.ActiveBoard?.Description">
         <span class="tb-key">Board</span>
-        <span class="tb-val">@(Workspace.ActiveBoard?.Name ?? "None open")</span>
+        <span class="tb-val tb-board">
+            <span class="tb-board-name">@(Workspace.ActiveBoard?.Name ?? "None open")</span>
+            @if (Workspace.ActiveBoard is { } board)
+            {
+                <button class="icon-btn tb-edit" title="Rename or describe this board" aria-label="Edit board details"
+                        aria-haspopup="dialog" @onclick="() => _detailsOpen = !_detailsOpen">
+                    <Icon Name="pencil" />
+                </button>
+                @if (!string.IsNullOrWhiteSpace(board.Description))
+                {
+                    <span class="tb-desc">@board.Description</span>
+                }
+            }
+        </span>
+        @if (_detailsOpen && Workspace.ActiveBoard is { } open)
+        {
+            <BoardDetailsPanel Board="open" OnClose="CloseDetails" />
+        }
     </div>
 
     <div class="tb-cell">
@@ -57,6 +74,10 @@
         (GridStyle.Lines, "Lines"),
         (GridStyle.None, "Off"),
     ];
+
+    private bool _detailsOpen;
+
+    private void CloseDetails() => _detailsOpen = false;
 
     private GridStyle? Current => Workspace.ActiveBoard?.Grid.Style;
 

@@ -1,0 +1,55 @@
+@inject IJSRuntime Js
+
+<div class="menu-backdrop"
+     @onpointerdown="Close"
+     @oncontextmenu="Close"
+     @oncontextmenu:preventDefault="true"></div>
+
+<div class="ctx-menu" role="menu" tabindex="-1" @ref="_root" style="left:@(X.ToString("0.#", Inv))px;top:@(Y.ToString("0.#", Inv))px" @onkeydown="OnKey">
+    @foreach (var item in Items)
+    {
+        if (item.Separator)
+        {
+            <div class="ctx-sep" role="separator"></div>
+        }
+        else
+        {
+            var captured = item;
+            <button class="ctx-item" role="menuitem" disabled="@item.Disabled" @onclick="() => Invoke(captured)">
+                <span>@item.Label</span>
+                <span class="ctx-key">@item.Shortcut</span>
+            </button>
+        }
+    }
+</div>
+
+@code {
+    private static readonly System.Globalization.CultureInfo Inv = System.Globalization.CultureInfo.InvariantCulture;
+
+    [Parameter] public double X { get; set; }
+    [Parameter] public double Y { get; set; }
+    [Parameter, EditorRequired] public IReadOnlyList<MenuItem> Items { get; set; } = [];
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private ElementReference _root;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender) return;
+        await Js.InvokeVoidAsync("folio.dom.clamp", _root);
+        await _root.FocusAsync();
+    }
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape") await Close();
+    }
+
+    private async Task Invoke(MenuItem item)
+    {
+        await Close();
+        if (item.Action is not null) await item.Action();
+    }
+}

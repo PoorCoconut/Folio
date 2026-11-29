@@ -1,0 +1,72 @@
+@using System.Text.RegularExpressions
+
+<section class="insp-section">
+    <h3 class="insp-label">Text</h3>
+
+    <div class="field-grid">
+        <NumberField Label="Size" Value="@Size" Min="6" Max="400" Step="1" OnChange="SetSize" />
+    </div>
+
+    <div class="insp-row">
+        <span class="field-label">Weight</span>
+        <div class="seg" role="group" aria-label="Weight">
+            <button aria-pressed="@(!Bold ? "true" : "false")" @onclick="() => SetWeight(400)">Regular</button>
+            <button aria-pressed="@(Bold ? "true" : "false")" @onclick="() => SetWeight(700)">Bold</button>
+        </div>
+    </div>
+
+    <div class="insp-row">
+        <span class="field-label">Align</span>
+        <div class="seg" role="group" aria-label="Alignment">
+            <button aria-pressed="@(Align == "left" ? "true" : "false")" @onclick='() => SetAlign("left")'>Left</button>
+            <button aria-pressed="@(Align == "center" ? "true" : "false")" @onclick='() => SetAlign("center")'>Centre</button>
+            <button aria-pressed="@(Align == "right" ? "true" : "false")" @onclick='() => SetAlign("right")'>Right</button>
+        </div>
+    </div>
+
+    <div class="insp-row">
+        <span class="field-label">Colour</span>
+        <div class="accent-row">
+            <input type="color" value="@ColorValue" aria-label="Text colour" @onchange="OnColor" />
+            @if (HasColor)
+            {
+                <button class="text-btn" @onclick="ResetColor">Use theme colour</button>
+            }
+        </div>
+    </div>
+
+    <p class="note">Double-click a text block to edit it. Ctrl+Enter or clicking away saves, Esc cancels.</p>
+</section>
+
+@code {
+    private static readonly Regex Hex = new("^#[0-9a-fA-F]{6}$");
+
+    [Parameter, EditorRequired] public InspectorContext Context { get; set; } = default!;
+
+    private IReadOnlyList<Block> Blocks => Context.Blocks;
+    private IReadOnlyList<Guid> Ids => Blocks.Select(b => b.Id).ToList();
+
+    private double Size => Blocks[0].Num("size", TextBlockType.DefaultSize);
+    private bool Bold => Blocks[0].Num("weight", 400) >= 600;
+    private string Align => Blocks[0].Str("align") is "center" or "right" ? Blocks[0].Str("align")! : "left";
+    private bool HasColor => Blocks[0].Str("color") is { } c && Hex.IsMatch(c);
+    private string ColorValue => HasColor ? Blocks[0].Str("color")! : "#d6d8dc";
+
+    private Task SetSize(double v)
+    {
+        Context.Session.Update(Ids, b => b.WithData("size", Math.Clamp(v, 6, 400)));
+        return Task.CompletedTask;
+    }
+
+    private void SetWeight(double w) => Context.Session.Update(Ids, b => b.WithData("weight", w));
+
+    private void SetAlign(string a) => Context.Session.Update(Ids, b => b.WithData("align", a));
+
+    private void OnColor(ChangeEventArgs e)
+    {
+        var hex = e.Value?.ToString() ?? "";
+        if (Hex.IsMatch(hex)) Context.Session.Update(Ids, b => b.WithData("color", hex));
+    }
+
+    private void ResetColor() => Context.Session.Update(Ids, b => b.WithoutData("color"));
+}

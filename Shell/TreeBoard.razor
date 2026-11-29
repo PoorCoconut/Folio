@@ -21,6 +21,12 @@
             <Icon Name="board" />
             <span class="tree-label">@Board.Name</span>
         </button>
+        <button class="icon-btn row-action"
+                title="Rename"
+                aria-label="Rename @Board.Name"
+                @onclick="() => Workspace.BeginRename(Board.Id)">
+            <Icon Name="pencil" />
+        </button>
     }
 </div>
 

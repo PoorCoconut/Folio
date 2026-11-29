@@ -7,6 +7,8 @@
 // Coordinates: "world" units are what blocks are stored in. The world element is transformed by
 // translate(x, y) scale(z), so screen = view + world * z.
 
+import { filesToItems, textToItems, LIMITS } from './ingest.js';
+
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 16;
 const DRAG_THRESHOLD = 3; // screen px before a press becomes a drag or marquee
@@ -41,6 +43,8 @@ export function create(vp, world, overlay, dotNet, opts) {
     selection: new Set(),
     mode: null,
     space: false,
+    cropId: null, // block currently in crop mode
+    edit: null, // text edit in progress
   };
 
   const selLayer = div('sel-layer');
@@ -51,8 +55,10 @@ export function create(vp, world, overlay, dotNet, opts) {
   const cursorEl = document.getElementById('tb-cursor');
 
   let viewTimer = 0;
+  let lodTimer = 0;
   let cursorFrame = 0;
   let lastPointer = null;
+  let dragDepth = 0;
 
   // ---- plumbing -------------------------------------------------------------------------
 
@@ -72,7 +78,21 @@ export function create(vp, world, overlay, dotNet, opts) {
       y: parseFloat(el.style.top) || 0,
       w: parseFloat(el.style.width) || 0,
       h: parseFloat(el.style.height) || 0,
+      r: parseFloat(el.dataset.rot) || 0,
     };
+  }
+
+  /** Axis-aligned box around a block, allowing for its rotation. */
+  function aabb(it) {
+    if (!it.r) return { x: it.x, y: it.y, w: it.w, h: it.h };
+    const t = (it.r * Math.PI) / 180;
+    const c = Math.abs(Math.cos(t));
+    const s = Math.abs(Math.sin(t));
+    const w = it.w * c + it.h * s;
+    const h = it.w * s + it.h * c;
+    const cx = it.x + it.w / 2;
+    const cy = it.y + it.h / 2;
+    return { x: cx - w / 2, y: cy - h / 2, w, h };
   }
 
   function writeRect(el, r) {
@@ -93,7 +113,7 @@ export function create(vp, world, overlay, dotNet, opts) {
         pruned = true;
         continue;
       }
-      items.push({ id, el, locked: el.dataset.locked === 'true', ...readRect(el) });
+      items.push({ id, el, kind: el.dataset.kind, locked: el.dataset.locked === 'true', ...readRect(el) });
     }
     if (pruned) notifySelection();
     return items;
@@ -126,7 +146,9 @@ export function create(vp, world, overlay, dotNet, opts) {
     vp.style.setProperty('--gy', px(st.y));
 
     if (scaleEl) scaleEl.textContent = `${Math.round(st.z * 100)}%`;
+    if (st.edit) endTextEdit(true);
     syncOverlay();
+    scheduleLod();
 
     if (report) {
       clearTimeout(viewTimer);
@@ -183,7 +205,8 @@ export function create(vp, world, overlay, dotNet, opts) {
     let y1 = Infinity;
     let x2 = -Infinity;
     let y2 = -Infinity;
-    for (const it of items) {
+    for (const item of items) {
+      const it = aabb(item);
       x1 = Math.min(x1, it.x);
       y1 = Math.min(y1, it.y);
       x2 = Math.max(x2, it.x + it.w);
@@ -202,40 +225,77 @@ export function create(vp, world, overlay, dotNet, opts) {
 
     const b = bounds(items);
     const bb = toScreen(b);
+    const one = items.length === 1 ? items[0] : null;
+    const rot = one ? one.r : 0;
+    const cropping = !!one && st.cropId === one.id;
+    const dragging = st.mode && (st.mode.type === 'drag' || st.mode.type === 'rotate');
 
-    if (items.length > 1) {
+    if (one && rot) {
+      const s = toScreen(one);
+      const cls = 'sel-box' + (one.locked ? ' is-locked' : '') + (cropping ? ' is-crop' : '');
+      selLayer.appendChild(div(cls, { ...place(s), transform: `rotate(${rot}deg)` }));
+    } else if (items.length > 1) {
       if (items.length <= MAX_BOXES) {
         for (const it of items) {
-          selLayer.appendChild(div('sel-box' + (it.locked ? ' is-locked' : ''), place(toScreen(it))));
+          const s = toScreen(it);
+          const css = it.r ? { ...place(s), transform: `rotate(${it.r}deg)` } : place(s);
+          selLayer.appendChild(div('sel-box' + (it.locked ? ' is-locked' : ''), css));
         }
       }
       selLayer.appendChild(div('sel-bbox', place(bb)));
     } else {
-      selLayer.appendChild(div('sel-box' + (items[0].locked ? ' is-locked' : ''), place(bb)));
+      const cls = 'sel-box' + (one.locked ? ' is-locked' : '') + (cropping ? ' is-crop' : '');
+      selLayer.appendChild(div(cls, place(bb)));
     }
 
-    // Dimension lines, like on a drawing. They flip to the other side near the viewport edge.
     const vw = vp.clientWidth;
     const vh = vp.clientHeight;
-    const hy = bb.y + bb.h + 36 < vh ? bb.y + bb.h + 14 : bb.y - 14;
-    const vx = bb.x + bb.w + 36 < vw ? bb.x + bb.w + 14 : bb.x - 14;
-    const dh = div('dim dim-h', { left: px(bb.x), top: px(hy), width: px(bb.w) });
-    dh.appendChild(label(Math.round(b.w)));
-    const dv = div('dim dim-v', { left: px(vx), top: px(bb.y), height: px(bb.h) });
-    dv.appendChild(label(Math.round(b.h)));
-    selLayer.append(dh, dv);
 
-    const dragging = st.mode && st.mode.type === 'drag';
-    if (items.length === 1 && !items[0].locked && !dragging) {
+    if (!rot) {
+      // Dimension lines, like on a drawing. They flip to the other side near the viewport edge.
+      const hy = bb.y + bb.h + 36 < vh ? bb.y + bb.h + 14 : bb.y - 14;
+      const vx = bb.x + bb.w + 36 < vw ? bb.x + bb.w + 14 : bb.x - 14;
+      const dh = div('dim dim-h', { left: px(bb.x), top: px(hy), width: px(bb.w) });
+      dh.appendChild(label(Math.round(b.w)));
+      const dv = div('dim dim-v', { left: px(vx), top: px(bb.y), height: px(bb.h) });
+      dv.appendChild(label(Math.round(b.h)));
+      selLayer.append(dh, dv);
+    } else {
+      const chip = div('dim-chip', { left: px(bb.x + bb.w / 2), top: px(Math.min(bb.y + bb.h + 10, vh - 24)) });
+      chip.textContent = `${Math.round(one.w)} × ${Math.round(one.h)}   ${Math.round(rot * 10) / 10}°`;
+      selLayer.appendChild(chip);
+    }
+
+    if (one && !one.locked && !dragging) {
+      const s = toScreen(one);
+      const cx = s.x + s.w / 2;
+      const cy = s.y + s.h / 2;
+      const t = (rot * Math.PI) / 180;
+      const cos = Math.cos(t);
+      const sin = Math.sin(t);
+      const at = (lx, ly) => ({ x: cx + lx * cos - ly * sin, y: cy + lx * sin + ly * cos });
+
       const dirs = ['nw', 'ne', 'se', 'sw'];
-      if (bb.w >= 40) dirs.push('n', 's');
-      if (bb.h >= 40) dirs.push('w', 'e');
+      if (s.w >= 40) dirs.push('n', 's');
+      if (s.h >= 40) dirs.push('w', 'e');
       for (const d of dirs) {
-        const hx = d.includes('w') ? bb.x : d.includes('e') ? bb.x + bb.w : bb.x + bb.w / 2;
-        const hy2 = d.includes('n') ? bb.y : d.includes('s') ? bb.y + bb.h : bb.y + bb.h / 2;
-        const h = div('handle h-' + d, { left: px(hx), top: px(hy2) });
+        const lx = d.includes('w') ? -s.w / 2 : d.includes('e') ? s.w / 2 : 0;
+        const ly = d.includes('n') ? -s.h / 2 : d.includes('s') ? s.h / 2 : 0;
+        const p = at(lx, ly);
+        const h = div('handle h-' + d + (cropping ? ' is-crop' : ''), { left: px(p.x), top: px(p.y) });
         h.dataset.handle = d;
         selLayer.appendChild(h);
+      }
+
+      if (!cropping) {
+        // Rotate handle on a short stem above the top edge.
+        const top = at(0, -s.h / 2);
+        const end = at(0, -s.h / 2 - 28);
+        const stem = div('rot-stem', { left: px(end.x), top: px(end.y), transform: `rotate(${rot}deg)` });
+        const handle = div('handle h-rot', { left: px(end.x), top: px(end.y) });
+        handle.dataset.handle = 'rot';
+        selLayer.append(stem, handle);
+        void top;
       }
     }
   }
@@ -256,6 +316,14 @@ export function create(vp, world, overlay, dotNet, opts) {
     else delete vp.dataset.pan;
   }
 
+  function setRotation(el, deg) {
+    el.dataset.rot = String(deg);
+    const t = el.style.transform || '';
+    el.style.transform = /rotate\([^)]*\)/.test(t)
+      ? t.replace(/rotate\([^)]*\)/, `rotate(${deg}deg)`)
+      : `rotate(${deg}deg) ${t}`.trim();
+  }
+
   function cancelMode() {
     const m = st.mode;
     if (!m) return;
@@ -266,6 +334,8 @@ export function create(vp, world, overlay, dotNet, opts) {
       }
     } else if (m.type === 'resize') {
       writeRect(m.el, m.rect0);
+    } else if (m.type === 'rotate') {
+      setRotation(m.el, m.r0);
     } else if (m.type === 'marquee') {
       marquee.classList.remove('is-on');
       st.selection = new Set(m.base);
@@ -277,6 +347,8 @@ export function create(vp, world, overlay, dotNet, opts) {
 
   function onPointerDown(e) {
     if (st.mode) return;
+    if (e.target.closest && e.target.closest('textarea')) return; // editing text
+
     vp.focus({ preventScroll: true });
 
     // Middle button, or Space + left button, pans.
@@ -288,13 +360,16 @@ export function create(vp, world, overlay, dotNet, opts) {
       return;
     }
 
-    // Anything else but the left button is left alone (right-click will get a menu in phase 3).
+    // Right-click opens the context menu (see onContextMenu). Other buttons are ignored.
     if (e.button !== 0) return;
+
+    if (st.edit) endTextEdit(true);
 
     const handle = e.target.closest ? e.target.closest('[data-handle]') : null;
     if (handle) {
       e.preventDefault();
-      beginResize(e, handle.dataset.handle);
+      if (handle.dataset.handle === 'rot') beginRotate(e);
+      else beginResize(e, handle.dataset.handle);
       return;
     }
 
@@ -320,6 +395,7 @@ export function create(vp, world, overlay, dotNet, opts) {
   function beginPress(e, el) {
     const id = el.dataset.id;
     const had = st.selection.has(id);
+    const playBtn = e.target.closest ? e.target.closest('.play-btn') : null;
 
     if (e.shiftKey) {
       if (had) st.selection.delete(id);
@@ -339,6 +415,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       sx: e.clientX,
       sy: e.clientY,
       targetId: id,
+      play: playBtn ? el.querySelector('video') : null,
       // Clicking one block of a multi-selection (without dragging) narrows the selection to it.
       collapse: !e.shiftKey && had && st.selection.size > 1,
     };
@@ -364,10 +441,17 @@ export function create(vp, world, overlay, dotNet, opts) {
     };
   }
 
+  function parseCrop(el) {
+    const p = (el.dataset.crop || '').split(',').map(parseFloat);
+    if (p.length !== 4 || p.some((v) => !Number.isFinite(v))) return { cx: 0, cy: 0, cw: 1, ch: 1 };
+    return { cx: p[0], cy: p[1], cw: Math.max(p[2], 0.02), ch: Math.max(p[3], 0.02) };
+  }
+
   function beginResize(e, dir) {
     const items = selectedItems();
     if (items.length !== 1 || items[0].locked) return;
     const it = items[0];
+    const crop = st.cropId === it.id ? parseCrop(it.el) : null;
     st.mode = {
       type: 'resize',
       id: e.pointerId,
@@ -376,37 +460,67 @@ export function create(vp, world, overlay, dotNet, opts) {
       dir,
       el: it.el,
       itemId: it.id,
+      r: it.r,
+      crop,
       rect0: { x: it.x, y: it.y, w: it.w, h: it.h },
-      rect: { x: it.x, y: it.y, w: it.w, h: it.h },
+      result: null,
       changed: false,
     };
     vp.setPointerCapture(e.pointerId);
   }
 
+  /**
+   * Resizing happens in the block's own (possibly rotated) frame, around its centre, so a rotated
+   * block grows along its own edges. In crop mode the picture stays put and only the window moves.
+   */
   function computeResize(m, e) {
-    const dx = (e.clientX - m.sx) / st.z;
-    const dy = (e.clientY - m.sy) / st.z;
     const { x, y, w, h } = m.rect0;
+    const t = (m.r * Math.PI) / 180;
+    const cos = Math.cos(t);
+    const sin = Math.sin(t);
+    const ddx = (e.clientX - m.sx) / st.z;
+    const ddy = (e.clientY - m.sy) / st.z;
+    const dx = ddx * cos + ddy * sin;
+    const dy = -ddx * sin + ddy * cos;
+
     const west = m.dir.includes('w');
     const east = m.dir.includes('e');
     const north = m.dir.includes('n');
     const south = m.dir.includes('s');
-    const snap = snapOn(e);
+    const cx0 = x + w / 2;
+    const cy0 = y + h / 2;
 
-    let x1 = x;
-    let y1 = y;
-    let x2 = x + w;
-    let y2 = y + h;
+    let x1 = -w / 2;
+    let x2 = w / 2;
+    let y1 = -h / 2;
+    let y2 = h / 2;
     if (west) x1 += dx;
     if (east) x2 += dx;
     if (north) y1 += dy;
     if (south) y2 += dy;
 
-    if (snap) {
-      if (west) x1 = snapV(x1);
-      if (east) x2 = snapV(x2);
-      if (north) y1 = snapV(y1);
-      if (south) y2 = snapV(y2);
+    // Snapping only makes sense when the block's edges line up with the grid.
+    if (!m.r && !m.crop && snapOn(e)) {
+      if (west) x1 = snapV(cx0 + x1) - cx0;
+      if (east) x2 = snapV(cx0 + x2) - cx0;
+      if (north) y1 = snapV(cy0 + y1) - cy0;
+      if (south) y2 = snapV(cy0 + y2) - cy0;
+    }
+
+    let L0;
+    let T0;
+    let imgW;
+    let imgH;
+    if (m.crop) {
+      // Where the whole picture sits, in this same frame. The window may not leave it.
+      imgW = w / m.crop.cw;
+      imgH = h / m.crop.ch;
+      L0 = -w / 2 - m.crop.cx * imgW;
+      T0 = -h / 2 - m.crop.cy * imgH;
+      if (west) x1 = Math.max(x1, L0);
+      if (east) x2 = Math.min(x2, L0 + imgW);
+      if (north) y1 = Math.max(y1, T0);
+      if (south) y2 = Math.min(y2, T0 + imgH);
     }
 
     if (x2 - x1 < MIN_BLOCK) {
@@ -418,8 +532,8 @@ export function create(vp, world, overlay, dotNet, opts) {
       else y2 = y1 + MIN_BLOCK;
     }
 
-    // Corners keep the block's proportions unless Shift is held. Edges are always free.
-    if (m.dir.length === 2 && !e.shiftKey) {
+    // Corners keep the block's proportions unless Shift is held (never in crop mode).
+    if (m.dir.length === 2 && !e.shiftKey && !m.crop) {
       const s = Math.max((x2 - x1) / w, (y2 - y1) / h, MIN_BLOCK / w, MIN_BLOCK / h);
       const nw = w * s;
       const nh = h * s;
@@ -429,7 +543,48 @@ export function create(vp, world, overlay, dotNet, opts) {
       else y2 = y1 + nh;
     }
 
-    return { x: r2(x1), y: r2(y1), w: r2(x2 - x1), h: r2(y2 - y1) };
+    const lw = x2 - x1;
+    const lh = y2 - y1;
+    const lcx = (x1 + x2) / 2;
+    const lcy = (y1 + y2) / 2;
+    const ncx = cx0 + lcx * cos - lcy * sin;
+    const ncy = cy0 + lcx * sin + lcy * cos;
+    const rect = { x: r2(ncx - lw / 2), y: r2(ncy - lh / 2), w: r2(lw), h: r2(lh) };
+
+    const result = { rect };
+    if (m.crop) {
+      const round4 = (v) => Math.round(v * 10000) / 10000;
+      result.crop = {
+        cx: round4((x1 - L0) / imgW),
+        cy: round4((y1 - T0) / imgH),
+        cw: round4(lw / imgW),
+        ch: round4(lh / imgH),
+      };
+    }
+    return result;
+  }
+
+  function beginRotate(e) {
+    const items = selectedItems();
+    if (items.length !== 1 || items[0].locked) return;
+    const it = items[0];
+    const vr = vp.getBoundingClientRect();
+    const s = toScreen(it);
+    const cxClient = vr.left + s.x + s.w / 2;
+    const cyClient = vr.top + s.y + s.h / 2;
+    st.mode = {
+      type: 'rotate',
+      id: e.pointerId,
+      el: it.el,
+      itemId: it.id,
+      cx: cxClient,
+      cy: cyClient,
+      r0: it.r,
+      a0: Math.atan2(e.clientY - cyClient, e.clientX - cxClient),
+      r: it.r,
+      changed: false,
+    };
+    vp.setPointerCapture(e.pointerId);
   }
 
   function onPointerMove(e) {
@@ -478,10 +633,23 @@ export function create(vp, world, overlay, dotNet, opts) {
       }
 
       case 'resize': {
-        const r = computeResize(m, e);
-        m.rect = r;
+        const res = computeResize(m, e);
+        m.result = res;
+        const r = res.rect;
         m.changed = r.x !== m.rect0.x || r.y !== m.rect0.y || r.w !== m.rect0.w || r.h !== m.rect0.h;
         writeRect(m.el, r);
+        syncOverlay();
+        break;
+      }
+
+      case 'rotate': {
+        const a = Math.atan2(e.clientY - m.cy, e.clientX - m.cx);
+        let deg = m.r0 + ((a - m.a0) * 180) / Math.PI;
+        if (e.shiftKey) deg = Math.round(deg / 15) * 15; // Shift snaps to 15 degrees
+        deg = ((Math.round(deg * 10) / 10) % 360 + 360) % 360;
+        m.r = deg;
+        m.changed = deg !== m.r0;
+        setRotation(m.el, deg);
         syncOverlay();
         break;
       }
@@ -489,7 +657,10 @@ export function create(vp, world, overlay, dotNet, opts) {
       case 'marquee': {
         if (!m.moved && Math.hypot(e.clientX - m.sx, e.clientY - m.sy) < DRAG_THRESHOLD) return;
         if (!m.rects) {
-          m.rects = Array.from(world.querySelectorAll('.block')).map((el) => ({ id: el.dataset.id, ...readRect(el) }));
+          m.rects = Array.from(world.querySelectorAll('.block')).map((el) => ({
+            id: el.dataset.id,
+            ...aabb(readRect(el)),
+          }));
         }
         m.moved = true;
 
@@ -516,6 +687,12 @@ export function create(vp, world, overlay, dotNet, opts) {
     }
   }
 
+  function togglePlay(video) {
+    if (!video) return;
+    if (video.paused) video.play().catch(() => {});
+    else video.pause();
+  }
+
   function onPointerUp(e) {
     const m = st.mode;
     if (!m || e.pointerId !== m.id) return;
@@ -526,6 +703,7 @@ export function create(vp, world, overlay, dotNet, opts) {
           st.selection = new Set([m.targetId]);
           notifySelection();
         }
+        if (m.play) togglePlay(m.play);
         break;
 
       case 'drag':
@@ -533,7 +711,18 @@ export function create(vp, world, overlay, dotNet, opts) {
         break;
 
       case 'resize':
-        if (m.changed) call('OnResized', [{ id: m.itemId, x: m.rect.x, y: m.rect.y, w: m.rect.w, h: m.rect.h }]);
+        if (m.changed && m.result) {
+          const r = m.result.rect;
+          if (m.result.crop) {
+            call('OnCropped', { id: m.itemId, x: r.x, y: r.y, w: r.w, h: r.h, ...m.result.crop });
+          } else {
+            call('OnResized', [{ id: m.itemId, x: r.x, y: r.y, w: r.w, h: r.h }]);
+          }
+        }
+        break;
+
+      case 'rotate':
+        if (m.changed) call('OnRotated', [{ id: m.itemId, rotation: m.r }]);
         break;
 
       case 'marquee':
@@ -591,6 +780,79 @@ export function create(vp, world, overlay, dotNet, opts) {
     }
   }
 
+  // ---- text editing ---------------------------------------------------------------------
+  // A textarea floats over the block while editing. The block's own text stays Blazor's.
+
+  function beginTextEdit(id, isNew) {
+    const el = blockEl(id);
+    if (!el || el.dataset.kind !== 'text' || el.dataset.locked === 'true') return;
+    const textEl = el.querySelector('.text-content');
+    if (!textEl) return;
+    if (st.edit) endTextEdit(true);
+
+    const r = readRect(el);
+    const s = toScreen(r);
+    const cs = getComputedStyle(textEl);
+    const lineHeight = parseFloat(cs.lineHeight);
+
+    const ta = document.createElement('textarea');
+    ta.className = 'text-editor';
+    ta.value = textEl.textContent;
+    ta.spellcheck = false;
+    Object.assign(ta.style, {
+      left: px(s.x),
+      top: px(s.y),
+      width: px(s.w),
+      height: px(s.h),
+      fontSize: px(parseFloat(cs.fontSize) * st.z),
+      fontWeight: cs.fontWeight,
+      textAlign: cs.textAlign,
+      color: cs.color,
+      lineHeight: Number.isFinite(lineHeight) ? px(lineHeight * st.z) : '1.3',
+      transform: r.r ? `rotate(${r.r}deg)` : '',
+    });
+
+    const original = textEl.textContent;
+    st.edit = { id, el, ta, original, isNew: !!isNew, cancelled: false };
+    el.dataset.editing = 'true';
+
+    ta.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        st.edit.cancelled = true;
+        endTextEdit(false);
+      } else if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) {
+        ev.preventDefault();
+        endTextEdit(true);
+      }
+    });
+    ta.addEventListener('blur', () => endTextEdit(true));
+    ta.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    ta.addEventListener('dblclick', (ev) => ev.stopPropagation());
+
+    overlay.appendChild(ta);
+    ta.focus();
+    ta.select();
+  }
+
+  function endTextEdit(commit) {
+    const ed = st.edit;
+    if (!ed) return;
+    st.edit = null; // first, so the blur caused by removing the textarea does nothing
+
+    const value = ed.ta.value;
+    const needed = Math.ceil(ed.ta.scrollHeight / st.z);
+    ed.ta.remove();
+    delete ed.el.dataset.editing;
+
+    if (commit && !ed.cancelled) {
+      if (value !== ed.original || ed.isNew) call('OnTextEdited', ed.id, value, needed);
+    } else if (ed.isNew) {
+      call('OnTextEdited', ed.id, '', 0); // an abandoned new note is removed
+    }
+    vp.focus({ preventScroll: true });
+  }
+
   // ---- keyboard -------------------------------------------------------------------------
 
   const selectedIds = () => Array.from(st.selection);
@@ -602,7 +864,7 @@ export function create(vp, world, overlay, dotNet, opts) {
   }
 
   function onKeyDown(e) {
-    if (e.target !== vp) return; // ignore typing inside anything nested later (e.g. text blocks)
+    if (e.target !== vp) return; // ignore typing inside anything nested (e.g. the text editor)
 
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key;
@@ -651,12 +913,21 @@ export function create(vp, world, overlay, dotNet, opts) {
       return;
     }
 
-    if (key === 'Escape') {
-      if (st.mode) cancelMode();
-      else if (st.selection.size) {
-        st.selection.clear();
+    if (key === 'Escape' || key === 'Enter') {
+      if (st.cropId) {
+        st.cropId = null;
         syncOverlay();
-        notifySelection();
+        call('OnCropModeEnded');
+      } else if (key === 'Escape') {
+        if (st.mode) cancelMode();
+        else if (st.selection.size) {
+          st.selection.clear();
+          syncOverlay();
+          notifySelection();
+        }
+      } else if (st.selection.size === 1) {
+        // Enter on a selected text block starts editing it.
+        beginTextEdit(selectedIds()[0], false);
       }
       return;
     }
@@ -687,14 +958,182 @@ export function create(vp, world, overlay, dotNet, opts) {
     if (!st.mode) delete vp.dataset.pan;
   }
 
-  // Temporary until phase 3: double-click empty canvas to drop a sample block.
+  // ---- double-click and context menu ----------------------------------------------------
+
   function onDblClick(e) {
     // After a press the canvas holds pointer capture, so e.target is the canvas itself.
     // Hit-test by position instead to find what is really under the pointer.
     const hit = document.elementFromPoint(e.clientX, e.clientY);
-    if (hit && hit.closest && (hit.closest('.block') || hit.closest('[data-handle]'))) return;
+    if (hit && hit.closest && hit.closest('textarea')) return;
+    if (hit && hit.closest && hit.closest('[data-handle]')) return;
+
+    const block = hit && hit.closest ? hit.closest('.block') : null;
+    if (block && world.contains(block)) {
+      if (block.dataset.kind === 'text') beginTextEdit(block.dataset.id, false);
+      return;
+    }
+
     const w = toWorld(e.clientX, e.clientY);
     call('OnCreateAt', w.x, w.y);
+  }
+
+  function onContextMenu(e) {
+    if (e.target.closest && e.target.closest('textarea')) return; // keep the native menu while typing
+    e.preventDefault();
+    if (st.mode) return;
+
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const el = hit && hit.closest ? hit.closest('.block') : null;
+    const block = el && world.contains(el) ? el : null;
+
+    if (block && !st.selection.has(block.dataset.id)) {
+      st.selection = new Set([block.dataset.id]);
+      syncOverlay();
+      notifySelection();
+    } else if (!block && st.selection.size) {
+      st.selection.clear();
+      syncOverlay();
+      notifySelection();
+    }
+
+    const vr = vp.getBoundingClientRect();
+    const w = toWorld(e.clientX, e.clientY);
+    call('OnContextMenu', e.clientX - vr.left, e.clientY - vr.top, w.x, w.y, block ? block.dataset.id : null);
+  }
+
+  // ---- paste and drop -------------------------------------------------------------------
+
+  function pointerWorld() {
+    const vr = vp.getBoundingClientRect();
+    if (lastPointer) {
+      const inside =
+        lastPointer.clientX >= vr.left &&
+        lastPointer.clientX <= vr.right &&
+        lastPointer.clientY >= vr.top &&
+        lastPointer.clientY <= vr.bottom;
+      if (inside) return toWorld(lastPointer.clientX, lastPointer.clientY);
+    }
+    return toWorld(vr.left + vr.width / 2, vr.top + vr.height / 2);
+  }
+
+  function send(result, at) {
+    for (const n of result.notices) call('OnNotice', n);
+    if (result.items.length) call('OnIngested', { x: at.x, y: at.y, items: result.items });
+  }
+
+  async function ingestFiles(files, at) {
+    send(await filesToItems(files, LIMITS), at);
+  }
+
+  async function ingestText(text, at) {
+    send(await textToItems(text, LIMITS), at);
+  }
+
+  function onPaste(e) {
+    const a = document.activeElement;
+    if (a && a !== vp && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA' || a.isContentEditable)) return;
+    const dt = e.clipboardData;
+    if (!dt) return;
+
+    // Every file goes to the importer, which skips unsupported ones with a notice.
+    const files = Array.from(dt.files || []);
+    if (files.length) {
+      e.preventDefault();
+      ingestFiles(files, pointerWorld());
+      return;
+    }
+    const text = dt.getData('text/plain');
+    if (text && text.trim()) {
+      e.preventDefault();
+      ingestText(text, pointerWorld());
+    }
+  }
+
+  const hasPayload = (dt) =>
+    dt && Array.from(dt.types || []).some((t) => t === 'Files' || t === 'text/uri-list' || t === 'text/plain');
+
+  function onDragEnter(e) {
+    if (!hasPayload(e.dataTransfer)) return;
+    dragDepth++;
+    vp.dataset.drop = 'over';
+  }
+
+  function onDragLeave() {
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (!dragDepth) delete vp.dataset.drop;
+  }
+
+  function onDragOver(e) {
+    if (!hasPayload(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }
+
+  function onDrop(e) {
+    e.preventDefault();
+    dragDepth = 0;
+    delete vp.dataset.drop;
+    const dt = e.dataTransfer;
+    if (!dt) return;
+
+    const at = toWorld(e.clientX, e.clientY);
+    const files = Array.from(dt.files || []);
+    if (files.length) {
+      ingestFiles(files, at);
+      return;
+    }
+    const text = dt.getData('text/uri-list') || dt.getData('text/plain');
+    if (text && text.trim()) ingestText(text.split('\n').find((l) => l.trim() && !l.startsWith('#')) || text, at);
+  }
+
+  // ---- level of detail and video --------------------------------------------------------
+  // Boards show small thumbnails. A picture swaps to its full version only when it is both
+  // on screen and big enough that the thumbnail would look soft.
+
+  function scheduleLod() {
+    clearTimeout(lodTimer);
+    lodTimer = setTimeout(updateLod, 120);
+  }
+
+  function updateLod() {
+    const vw = vp.clientWidth;
+    const vh = vp.clientHeight;
+    const dpr = window.devicePixelRatio || 1;
+    const margin = 200;
+
+    for (const img of world.querySelectorAll('img[data-full]')) {
+      const full = img.dataset.full;
+      const thumb = img.dataset.thumb;
+      if (!full || !thumb || full === thumb) continue;
+
+      const block = img.closest('.block');
+      if (!block) continue;
+      const r = readRect(block);
+      const sx = st.x + r.x * st.z;
+      const sy = st.y + r.y * st.z;
+      const sw = r.w * st.z;
+      const sh = r.h * st.z;
+      const visible = sx < vw + margin && sx + sw > -margin && sy < vh + margin && sy + sh > -margin;
+
+      const { cw } = parseCrop(block);
+      const deviceWidth = (sw * dpr) / cw; // pixels the whole picture would need across
+      const want = visible && deviceWidth > LIMITS.thumbEdge * 1.05 ? full : thumb;
+      if (img.getAttribute('src') !== want) img.setAttribute('src', want);
+    }
+  }
+
+  function syncVideos() {
+    for (const v of world.querySelectorAll('video[data-muted]')) {
+      const muted = v.dataset.muted !== 'false';
+      if (v.muted !== muted) v.muted = muted;
+    }
+  }
+
+  function onMediaState(e) {
+    const el = e.target.closest ? e.target.closest('.block') : null;
+    if (!el) return;
+    if (e.type === 'play') el.dataset.playing = 'true';
+    else delete el.dataset.playing;
   }
 
   const onDragStart = (e) => e.preventDefault(); // stop images being dragged out as ghosts
@@ -708,7 +1147,14 @@ export function create(vp, world, overlay, dotNet, opts) {
   vp.addEventListener('keyup', onKeyUp);
   vp.addEventListener('blur', onBlur);
   vp.addEventListener('dblclick', onDblClick);
+  vp.addEventListener('contextmenu', onContextMenu);
   vp.addEventListener('dragstart', onDragStart);
+  vp.addEventListener('dragenter', onDragEnter);
+  vp.addEventListener('dragleave', onDragLeave);
+  vp.addEventListener('dragover', onDragOver);
+  vp.addEventListener('drop', onDrop);
+  document.addEventListener('paste', onPaste);
+  for (const type of ['play', 'pause', 'ended']) world.addEventListener(type, onMediaState, true);
 
   const resizeObserver = new ResizeObserver(() => syncOverlay());
   resizeObserver.observe(vp);
@@ -737,13 +1183,30 @@ export function create(vp, world, overlay, dotNet, opts) {
       syncOverlay();
     },
 
-    /** Called after every Blazor render: re-read block positions and drop vanished selections. */
-    refresh() {
+    setCropMode(id) {
+      st.cropId = id || null;
       syncOverlay();
     },
 
+    beginTextEdit,
+    selectAll,
+    fit,
+
+    resetView() {
+      setView({ x: 0, y: 0, zoom: 1 });
+    },
+
+    /** Called after every Blazor render: re-read block positions and drop vanished selections. */
+    refresh() {
+      syncOverlay();
+      syncVideos();
+      scheduleLod();
+    },
+
     dispose() {
+      if (st.edit) st.edit.ta.remove();
       clearTimeout(viewTimer);
+      clearTimeout(lodTimer);
       cancelAnimationFrame(cursorFrame);
       resizeObserver.disconnect();
       vp.removeEventListener('pointerdown', onPointerDown);
@@ -755,7 +1218,14 @@ export function create(vp, world, overlay, dotNet, opts) {
       vp.removeEventListener('keyup', onKeyUp);
       vp.removeEventListener('blur', onBlur);
       vp.removeEventListener('dblclick', onDblClick);
+      vp.removeEventListener('contextmenu', onContextMenu);
       vp.removeEventListener('dragstart', onDragStart);
+      vp.removeEventListener('dragenter', onDragEnter);
+      vp.removeEventListener('dragleave', onDragLeave);
+      vp.removeEventListener('dragover', onDragOver);
+      vp.removeEventListener('drop', onDrop);
+      document.removeEventListener('paste', onPaste);
+      for (const type of ['play', 'pause', 'ended']) world.removeEventListener(type, onMediaState, true);
       if (scaleEl) scaleEl.textContent = '-';
       if (cursorEl) cursorEl.textContent = '-';
     },

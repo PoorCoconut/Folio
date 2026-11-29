@@ -27,6 +27,16 @@
   window.folio = {
     prefs: { load, save },
     dom: {
+      /** Nudge an absolutely positioned element back inside its parent. */
+      clamp(el) {
+        if (!el || !el.parentElement) return;
+        const pw = el.parentElement.clientWidth;
+        const ph = el.parentElement.clientHeight;
+        const left = Math.max(4, Math.min(el.offsetLeft, pw - el.offsetWidth - 4));
+        const top = Math.max(4, Math.min(el.offsetTop, ph - el.offsetHeight - 4));
+        el.style.left = left + 'px';
+        el.style.top = top + 'px';
+      },
       focusSelect(el) {
         if (!el) return;
         el.focus();

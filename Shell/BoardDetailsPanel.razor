@@ -1,0 +1,43 @@
+@inject WorkspaceState Workspace
+
+<div class="popover-backdrop" @onclick="Close"></div>
+<div class="popover is-up" role="dialog" aria-label="Board details">
+    <section class="pop-section">
+        <h2 class="pop-title">Board details</h2>
+
+        <label class="field field-stack">
+            <span class="field-label">Name</span>
+            <input class="field-input" value="@Board.Name" maxlength="80" spellcheck="false"
+                   @onchange="OnName" @onkeydown="OnKey" />
+        </label>
+
+        <label class="field field-stack">
+            <span class="field-label">Description</span>
+            <textarea class="field-input field-area" rows="4" maxlength="600"
+                      placeholder="What is this board for?"
+                      @onchange="OnDescription">@Board.Description</textarea>
+        </label>
+
+        <div class="btn-row">
+            <button class="btn is-primary" @onclick="Close">Done</button>
+        </div>
+    </section>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public Board Board { get; set; } = default!;
+    [Parameter] public EventCallback OnClose { get; set; }
+
+    private Task Close() => OnClose.InvokeAsync();
+
+    private Task OnName(ChangeEventArgs e) =>
+        Workspace.UpdateBoardDetailsAsync(Board.Id, e.Value?.ToString() ?? Board.Name, Board.Description);
+
+    private Task OnDescription(ChangeEventArgs e) =>
+        Workspace.UpdateBoardDetailsAsync(Board.Id, Board.Name, e.Value?.ToString());
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter" || e.Key == "Escape") await Close();
+    }
+}

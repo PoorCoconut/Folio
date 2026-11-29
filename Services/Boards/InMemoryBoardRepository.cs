@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Folio.Models;
 
 namespace Folio.Services;
@@ -23,19 +24,20 @@ public sealed class InMemoryBoardRepository : IBoardRepository
             NewBoard("Scratch", null, 0),
         ]);
 
-        // A few sample blocks on the first board so the canvas has something to show.
+        // A few labels on the first board so the canvas has something to show.
         var first = _boards[0].Id;
+        _boards[0] = _boards[0] with { Description = "Reference pass for the red hoodie fox" };
         _blocks.AddRange(
         [
-            Sample(first, 80, 80, 220, 280, 0),
-            Sample(first, 340, 120, 180, 180, 1),
-            Sample(first, 340, 340, 260, 140, 2),
-            Sample(first, 640, 80, 200, 260, 3),
+            Label(first, "Main concept", 80, 80, 36, 0),
+            Label(first, "Style guide", 80, 200, 28, 1),
+            Label(first, "Posing", 80, 300, 28, 2),
         ]);
     }
 
-    private static Block Sample(Guid boardId, double x, double y, double w, double h, int z) =>
-        new(Guid.NewGuid(), boardId, BlockKinds.Placeholder, x, y, w, h, 0, z, false, null);
+    private static Block Label(Guid boardId, string text, double x, double y, double size, int z) =>
+        new(Guid.NewGuid(), boardId, BlockKinds.Text, x, y, 320, Math.Ceiling(size * 1.3), 0, z, false,
+            new JsonObject { ["text"] = text, ["size"] = size });
 
     private static Board NewBoard(string name, Guid? folderId, int sort) =>
         new(Guid.NewGuid(), folderId, name, sort, Viewport.Home, GridSettings.Default, DateTimeOffset.UtcNow);

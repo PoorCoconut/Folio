@@ -1,24 +1,44 @@
+@using Folio.BlockTypes.Image
+@using Folio.BlockTypes.Text
+@using Folio.BlockTypes.Video
 @implements IAsyncDisposable
 @inject IJSRuntime Js
 @inject WorkspaceState Workspace
 @inject PreferencesService Prefs
+@inject IMediaStore Media
 
-@* canvas.js owns pan, zoom, drag, resize, marquee and keys. C# owns the blocks. The overlay div is
-   filled by JS only, so Blazor never touches its children. *@
-<div class="viewport @GridClass" @ref="_viewport" tabindex="0" aria-label="Board canvas">
-    <div class="world" @ref="_world">
-        @foreach (var block in Session.Blocks)
+@* canvas.js owns pan, zoom, drag, resize, rotate, marquee, keys, paste and drop. C# owns the blocks.
+   The overlay div is filled by JS only, so Blazor never touches its children. *@
+<div class="canvas-host">
+    <div class="canvas-main">
+        <div class="viewport @GridClass" @ref="_viewport" tabindex="0" aria-label="Board canvas">
+            <div class="world" @ref="_world">
+                @foreach (var block in Session.Blocks)
+                {
+                    <BlockHost @key="block.Id" Block="block" />
+                }
+            </div>
+            <div class="overlay" @ref="_overlay"></div>
+        </div>
+
+        @if (_menu is { } menu)
         {
-            <BlockHost @key="block.Id" Block="block" />
+            <ContextMenu X="menu.X" Y="menu.Y" Items="BuildMenu(menu)" OnClose="CloseMenu" />
+        }
+
+        @if (_notice is not null)
+        {
+            <div class="toast" role="status">@_notice</div>
         }
     </div>
-    <div class="overlay" @ref="_overlay"></div>
+
+    @if (Selected.Count > 0)
+    {
+        <Inspector Context="InspectorCtx" OnDuplicate="DuplicateSelection" OnDelete="DeleteSelection" />
+    }
 </div>
 
 @code {
-    private const double SampleWidth = 160;
-    private const double SampleHeight = 120;
-
     [Parameter, EditorRequired] public Board Board { get; set; } = default!;
     [Parameter, EditorRequired] public BoardSession Session { get; set; } = default!;
 
@@ -28,7 +48,15 @@
     private IJSObjectReference? _module;
     private IJSObjectReference? _canvas;
     private DotNetObjectReference<BoardCanvas>? _self;
+
+    private IReadOnlyList<Guid> _selection = [];
     private IReadOnlyList<Guid>? _pendingSelection;
+    private Guid? _pendingEdit;
+    private Guid? _cropMode;
+    private MenuState? _menu;
+    private string? _notice;
+    private CancellationTokenSource? _noticeCts;
+
     private string _appliedGrid = "";
     private bool _appliedTrackpad;
     private bool _disposed;
@@ -41,6 +69,17 @@
     };
 
     private string GridKey => $"{Board.Grid.Size}|{Board.Grid.Snap}";
+
+    private IReadOnlyList<Block> Selected =>
+        _selection.Select(id => Session.Get(id)).OfType<Block>().ToList();
+
+    private InspectorContext InspectorCtx => new()
+    {
+        Session = Session,
+        Blocks = Selected,
+        CropActive = _cropMode is not null,
+        ToggleCrop = ToggleCropAsync,
+    };
 
     protected override void OnInitialized()
     {
@@ -96,16 +135,71 @@
         }
 
         await _canvas.InvokeVoidAsync("refresh");
+
+        if (_pendingEdit is { } editId)
+        {
+            _pendingEdit = null;
+            await _canvas.InvokeVoidAsync("beginTextEdit", editId.ToString(), true);
+        }
     }
 
-    // ---- calls from canvas.js ------------------------------------------------------------
+    // ---- helpers ---------------------------------------------------------------------------
 
-    private static IEnumerable<Guid> ToGuids(string[] ids) => ids.Select(s => Guid.Parse(s));
+    private static IEnumerable<Guid> ToGuids(string[] ids) =>
+        ids.Select(s => Guid.TryParse(s, out var g) ? g : Guid.Empty).Where(g => g != Guid.Empty);
+
+    private void Select(IReadOnlyList<Guid> ids)
+    {
+        _selection = ids;
+        _pendingSelection = ids;
+        StateHasChanged();
+    }
+
+    private void ShowNotice(string text)
+    {
+        _noticeCts?.Cancel();
+        _noticeCts = new CancellationTokenSource();
+        _notice = text;
+        StateHasChanged();
+        _ = ClearNoticeAsync(_noticeCts.Token);
+    }
+
+    private async Task ClearNoticeAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(4500, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        _notice = null;
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private double SnapValue(double v)
+    {
+        if (!Board.Grid.Snap) return v;
+        var size = Math.Max(1, Board.Grid.Size);
+        return Math.Round(v / size) * size;
+    }
+
+    // ---- calls from canvas.js: selection and editing ---------------------------------------
 
     [JSInvokable]
     public void OnSelectionChanged(string[] ids)
     {
-        // Nothing needs the selection yet. Phase 3's inspector will read it from here.
+        _selection = ToGuids(ids).ToList();
+        if (_cropMode is { } crop && !(_selection.Count == 1 && _selection[0] == crop)) _cropMode = null;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnCropModeEnded()
+    {
+        _cropMode = null;
+        StateHasChanged();
     }
 
     [JSInvokable]
@@ -115,6 +209,25 @@
     [JSInvokable]
     public void OnResized(RectDto[] items) =>
         Session.Resize(items.Select(i => (Guid.Parse(i.Id), i.X, i.Y, i.W, i.H)).ToList());
+
+    [JSInvokable]
+    public void OnCropped(CropDto crop)
+    {
+        if (!Guid.TryParse(crop.Id, out var id)) return;
+        Session.Update([id], b => (b with { X = crop.X, Y = crop.Y, W = crop.W, H = crop.H })
+            .WithData("cx", crop.Cx).WithData("cy", crop.Cy).WithData("cw", crop.Cw).WithData("ch", crop.Ch));
+    }
+
+    [JSInvokable]
+    public void OnRotated(RotateDto[] items)
+    {
+        foreach (var item in items)
+        {
+            if (!Guid.TryParse(item.Id, out var id)) continue;
+            var r = Math.Round(((item.Rotation % 360) + 360) % 360, 1);
+            Session.Update([id], b => b with { Rotation = r });
+        }
+    }
 
     [JSInvokable]
     public void OnNudged(string[] ids, double dx, double dy)
@@ -128,35 +241,32 @@
     }
 
     [JSInvokable]
+    public void OnTextEdited(string id, string text, double needed)
+    {
+        if (!Guid.TryParse(id, out var guid)) return;
+
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            Session.Remove([guid]);
+            return;
+        }
+
+        Session.Update([guid], b =>
+        {
+            var size = b.Num("size", TextBlockType.DefaultSize);
+            var height = needed > 0 ? Math.Ceiling(Math.Max(needed, size * 1.3)) : b.H;
+            return (b with { H = height }).WithData("text", text);
+        });
+    }
+
+    [JSInvokable]
     public void OnDelete(string[] ids) => Session.Remove(ToGuids(ids).ToList());
 
     [JSInvokable]
-    public void OnDuplicate(string[] ids)
-    {
-        var copies = Session.Duplicate(ToGuids(ids).ToList(), Board.Grid.Size);
-        _pendingSelection = copies.Select(c => c.Id).ToList();
-        StateHasChanged();
-    }
+    public void OnDuplicate(string[] ids) => DuplicateIds(ToGuids(ids).ToList());
 
-    /// <summary>Temporary until phase 3: double-clicking empty canvas drops a sample block there.</summary>
     [JSInvokable]
-    public void OnCreateAt(double x, double y)
-    {
-        var bx = x - SampleWidth / 2;
-        var by = y - SampleHeight / 2;
-        if (Board.Grid.Snap)
-        {
-            var size = Math.Max(1, Board.Grid.Size);
-            bx = Math.Round(bx / size) * size;
-            by = Math.Round(by / size) * size;
-        }
-
-        var block = new Block(Guid.NewGuid(), Board.Id, BlockKinds.Placeholder,
-            bx, by, SampleWidth, SampleHeight, 0, Session.NextZ, false, null);
-        Session.Add([block]);
-        _pendingSelection = [block.Id];
-        StateHasChanged();
-    }
+    public void OnCreateAt(double x, double y) => CreateTextAt(x, y);
 
     [JSInvokable]
     public void OnUndo() => Session.Undo();
@@ -168,11 +278,215 @@
     public void OnViewChanged(double x, double y, double zoom) =>
         Workspace.SetView(Board.Id, new Viewport(x, y, zoom));
 
+    [JSInvokable]
+    public void OnNotice(string message) => ShowNotice(message);
+
+    // ---- calls from canvas.js: import ------------------------------------------------------
+
+    [JSInvokable]
+    public async Task OnIngested(IngestDto batch)
+    {
+        const double gap = 16;
+        const double maxRow = 1600;
+
+        var x0 = SnapValue(batch.X);
+        var y0 = SnapValue(batch.Y);
+        var x = x0;
+        var y = y0;
+        var rowHeight = 0.0;
+        var z = Session.NextZ;
+        var blocks = new List<Block>();
+
+        foreach (var item in batch.Items)
+        {
+            try
+            {
+                Block block;
+                switch (item.Kind)
+                {
+                    case "image":
+                        block = ImageBlockType.Create(Board.Id, item, await Media.StoreAsync(item), x, y, z);
+                        break;
+                    case "video":
+                        block = VideoBlockType.Create(Board.Id, item, await Media.StoreAsync(item), x, y, z);
+                        break;
+                    case "text":
+                        block = TextBlockType.Create(Board.Id, item.Text ?? "", x, y, z);
+                        break;
+                    default:
+                        continue;
+                }
+
+                // Wrap to a new row once this one is wide enough.
+                if (x > x0 && x - x0 + block.W > maxRow)
+                {
+                    x = x0;
+                    y += rowHeight + gap;
+                    rowHeight = 0;
+                    block = block with { X = x, Y = y };
+                }
+
+                blocks.Add(block);
+                x += block.W + gap;
+                rowHeight = Math.Max(rowHeight, block.H);
+                z++;
+            }
+            catch (Exception)
+            {
+                ShowNotice($"Could not add {item.Name ?? "that item"}");
+            }
+        }
+
+        if (blocks.Count == 0) return;
+
+        Session.Add(blocks);
+        Select(blocks.Select(b => b.Id).ToList());
+    }
+
+    // ---- calls from canvas.js: context menu ------------------------------------------------
+
+    [JSInvokable]
+    public void OnContextMenu(double x, double y, double worldX, double worldY, string? blockId)
+    {
+        _menu = new MenuState(x, y, worldX, worldY, Guid.TryParse(blockId, out var g) ? g : null);
+        StateHasChanged();
+    }
+
+    private void CloseMenu()
+    {
+        _menu = null;
+        StateHasChanged();
+        _ = FocusCanvasAsync();
+    }
+
+    private async Task FocusCanvasAsync()
+    {
+        if (_canvas is not null && !_disposed) await _canvas.InvokeVoidAsync("focus");
+    }
+
+    private static Task Run(Action action)
+    {
+        action();
+        return Task.CompletedTask;
+    }
+
+    private IReadOnlyList<MenuItem> BuildMenu(MenuState menu)
+    {
+        var sel = Selected;
+        var items = new List<MenuItem>();
+
+        if (sel.Count == 0)
+        {
+            items.Add(new MenuItem("Add text here", "", () => Run(() => CreateTextAt(menu.WorldX, menu.WorldY))));
+            items.Add(MenuItem.Sep);
+            items.Add(new MenuItem("Select all", "Ctrl+A", () => CallAsync("selectAll")));
+            items.Add(new MenuItem("Fit view", "F", () => CallAsync("fit")));
+            items.Add(new MenuItem("Reset view", "Ctrl+0", () => CallAsync("resetView")));
+            return items;
+        }
+
+        var ids = sel.Select(b => b.Id).ToList();
+        var locked = sel.All(b => b.Locked);
+        var media = sel.All(b => b.Kind is BlockKinds.Image or BlockKinds.Video);
+        var onlyImage = sel.Count == 1 && sel[0].Kind == BlockKinds.Image;
+        var onlyText = sel.Count == 1 && sel[0].Kind == BlockKinds.Text;
+
+        if (onlyText) items.Add(new MenuItem("Edit text", "Double-click", () => CallAsync("beginTextEdit", sel[0].Id.ToString(), false), locked));
+        items.Add(new MenuItem("Duplicate", "Ctrl+D", () => Run(DuplicateSelection)));
+        items.Add(new MenuItem(locked ? "Unlock" : "Lock", "", () => Run(() =>
+            Session.Update(ids, b => b with { Locked = !locked }))));
+        items.Add(MenuItem.Sep);
+        items.Add(new MenuItem("Bring to front", "", () => Run(() => Session.Reorder(ids, ReorderOp.Front))));
+        items.Add(new MenuItem("Bring forward", "", () => Run(() => Session.Reorder(ids, ReorderOp.Forward))));
+        items.Add(new MenuItem("Send backward", "", () => Run(() => Session.Reorder(ids, ReorderOp.Backward))));
+        items.Add(new MenuItem("Send to back", "", () => Run(() => Session.Reorder(ids, ReorderOp.Back))));
+
+        if (media)
+        {
+            items.Add(MenuItem.Sep);
+            items.Add(new MenuItem("Flip horizontal", "", () => Run(() => ToggleFlag(ids, "flipH")), locked));
+            items.Add(new MenuItem("Flip vertical", "", () => Run(() => ToggleFlag(ids, "flipV")), locked));
+            items.Add(new MenuItem("Toggle grayscale", "", () => Run(() => ToggleFlag(ids, "grayscale")), locked));
+        }
+
+        if (onlyImage)
+        {
+            items.Add(new MenuItem("Crop", "", ToggleCropAsync, locked));
+            items.Add(new MenuItem("Original size", "", () => Run(() => Session.Update(ids, ImageBlockType.OriginalSize)), locked));
+        }
+
+        items.Add(MenuItem.Sep);
+        items.Add(new MenuItem("Delete", "Del", () => Run(DeleteSelection)));
+        return items;
+    }
+
+    private void ToggleFlag(IReadOnlyList<Guid> ids, string key)
+    {
+        var blocks = ids.Select(id => Session.Get(id)).OfType<Block>().ToList();
+        var on = !blocks.All(b => b.Flag(key));
+        Session.Update(ids, b => b.WithData(key, on));
+    }
+
+    private async Task CallAsync(string method, params object?[] args)
+    {
+        if (_canvas is not null && !_disposed) await _canvas.InvokeVoidAsync(method, args);
+    }
+
+    // ---- actions shared by the menu, the inspector and the keyboard ------------------------
+
+    private void CreateTextAt(double x, double y)
+    {
+        var block = TextBlockType.Create(Board.Id, "", SnapValue(x), SnapValue(y), Session.NextZ);
+        Session.Add([block]);
+        _selection = [block.Id];
+        _pendingSelection = _selection;
+        _pendingEdit = block.Id;
+        StateHasChanged();
+    }
+
+    private void DuplicateIds(IReadOnlyList<Guid> ids)
+    {
+        if (ids.Count == 0) return;
+        var copies = Session.Duplicate(ids, Board.Grid.Size);
+        Select(copies.Select(c => c.Id).ToList());
+    }
+
+    private void DuplicateSelection() => DuplicateIds(_selection);
+
+    private void DeleteSelection()
+    {
+        Session.Remove(_selection.ToList());
+        _selection = [];
+        StateHasChanged();
+    }
+
+    private async Task ToggleCropAsync()
+    {
+        if (_canvas is null || _disposed) return;
+
+        if (_cropMode is not null)
+        {
+            _cropMode = null;
+        }
+        else if (_selection.Count == 1 && Session.Get(_selection[0]) is { Kind: BlockKinds.Image, Locked: false })
+        {
+            _cropMode = _selection[0];
+        }
+        else
+        {
+            return;
+        }
+
+        await _canvas.InvokeVoidAsync("setCropMode", _cropMode?.ToString());
+        StateHasChanged();
+    }
+
     public async ValueTask DisposeAsync()
     {
         _disposed = true;
         Session.Changed -= OnSessionChanged;
         Prefs.Changed -= OnSessionChanged;
+        _noticeCts?.Cancel();
 
         try
         {

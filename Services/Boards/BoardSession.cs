@@ -4,6 +4,8 @@ namespace Folio.Services;
 
 public enum SaveState { Idle, Pending, Saving, Saved, Failed }
 
+public enum ReorderOp { Front, Forward, Backward, Back }
+
 /// <summary>
 /// The live contents of one open board: its blocks, the undo/redo history, and autosave.
 /// Every change is an <see cref="Edit"/> (blocks removed, blocks added). A move is "remove the old
@@ -81,6 +83,63 @@ public sealed class BoardSession
             if (b.X == x && b.Y == y && b.W == w && b.H == h) continue;
             before.Add(b);
             after.Add(b with { X = x, Y = y, W = Math.Max(1, w), H = Math.Max(1, h) });
+        }
+        Apply(before, after);
+    }
+
+    /// <summary>
+    /// Changes blocks in one undoable step. Unlike <see cref="Move"/> this ignores the lock, so the
+    /// inspector can unlock a block and edit its properties.
+    /// </summary>
+    public void Update(IEnumerable<Guid> ids, Func<Block, Block> change)
+    {
+        var before = new List<Block>();
+        var after = new List<Block>();
+        foreach (var id in ids)
+        {
+            if (!_blocks.TryGetValue(id, out var b)) continue;
+            var next = change(b);
+            if (ReferenceEquals(next, b)) continue;
+            before.Add(b);
+            after.Add(next);
+        }
+        Apply(before, after);
+    }
+
+    /// <summary>Changes the paint order of the given blocks relative to the rest.</summary>
+    public void Reorder(IEnumerable<Guid> ids, ReorderOp op)
+    {
+        var chosen = ids.ToHashSet();
+        var order = Blocks.ToList();
+        if (order.Count < 2 || !order.Any(b => chosen.Contains(b.Id))) return;
+
+        switch (op)
+        {
+            case ReorderOp.Front:
+                order = order.Where(b => !chosen.Contains(b.Id)).Concat(order.Where(b => chosen.Contains(b.Id))).ToList();
+                break;
+            case ReorderOp.Back:
+                order = order.Where(b => chosen.Contains(b.Id)).Concat(order.Where(b => !chosen.Contains(b.Id))).ToList();
+                break;
+            case ReorderOp.Forward:
+                for (var i = order.Count - 2; i >= 0; i--)
+                    if (chosen.Contains(order[i].Id) && !chosen.Contains(order[i + 1].Id))
+                        (order[i], order[i + 1]) = (order[i + 1], order[i]);
+                break;
+            case ReorderOp.Backward:
+                for (var i = 1; i < order.Count; i++)
+                    if (chosen.Contains(order[i].Id) && !chosen.Contains(order[i - 1].Id))
+                        (order[i], order[i - 1]) = (order[i - 1], order[i]);
+                break;
+        }
+
+        var before = new List<Block>();
+        var after = new List<Block>();
+        for (var i = 0; i < order.Count; i++)
+        {
+            if (order[i].Z == i) continue;
+            before.Add(_blocks[order[i].Id]);
+            after.Add(order[i] with { Z = i });
         }
         Apply(before, after);
     }

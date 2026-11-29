@@ -1,0 +1,34 @@
+@using System.Globalization
+
+<label class="field">
+    <span class="field-label">@Label</span>
+    <input type="number"
+           class="field-input num"
+           value="@Formatted"
+           min="@Min"
+           max="@Max"
+           step="@Step"
+           disabled="@Disabled"
+           @onchange="Changed" />
+</label>
+
+@code {
+    [Parameter, EditorRequired] public string Label { get; set; } = "";
+    [Parameter] public double Value { get; set; }
+    [Parameter] public double? Min { get; set; }
+    [Parameter] public double? Max { get; set; }
+    [Parameter] public double Step { get; set; } = 1;
+    [Parameter] public bool Disabled { get; set; }
+    [Parameter] public EventCallback<double> OnChange { get; set; }
+
+    private string Formatted => Math.Round(Value, 2).ToString("0.##", CultureInfo.InvariantCulture);
+
+    private async Task Changed(ChangeEventArgs e)
+    {
+        if (!double.TryParse(e.Value?.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var v)) return;
+        if (Min is { } min) v = Math.Max(min, v);
+        if (Max is { } max) v = Math.Min(max, v);
+        if (Math.Abs(v - Value) < 0.005) return;
+        await OnChange.InvokeAsync(v);
+    }
+}

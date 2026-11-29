@@ -1,0 +1,36 @@
+<section class="insp-section">
+    <h3 class="insp-label">Video</h3>
+
+    <label class="check">
+        <input type="checkbox" checked="@Sound" @onchange="ToggleSound" />
+        Play with sound
+    </label>
+
+    <label class="check">
+        <input type="checkbox" checked="@Gray" @onchange="ToggleGray" />
+        Grayscale
+    </label>
+
+    <p class="note">Click the play button on the block to start or stop it.</p>
+</section>
+
+@code {
+    [Parameter, EditorRequired] public InspectorContext Context { get; set; } = default!;
+
+    private IReadOnlyList<Guid> Ids => Context.Blocks.Select(b => b.Id).ToList();
+
+    private bool Sound => Context.Blocks.All(b => b.Flag("sound"));
+    private bool Gray => Context.Blocks.All(b => b.Flag("grayscale"));
+
+    private void ToggleSound()
+    {
+        var on = !Sound;
+        Context.Session.Update(Ids, b => b.WithData("sound", on));
+    }
+
+    private void ToggleGray()
+    {
+        var on = !Gray;
+        Context.Session.Update(Ids, b => b.WithData("grayscale", on));
+    }
+}
