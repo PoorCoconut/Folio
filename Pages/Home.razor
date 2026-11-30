@@ -10,7 +10,20 @@
 </div>
 
 @code {
-    protected override void OnInitialized() => Workspace.Deactivate();
+    protected override async Task OnInitializedAsync()
+    {
+        await Workspace.EnsureLoadedAsync();
+
+        // The first time Folio opens, go straight to a canvas: the latest board, or a fresh one.
+        if (!Workspace.StartupDone)
+        {
+            Workspace.StartupDone = true;
+            await Workspace.OpenStartBoardAsync();
+            return;
+        }
+
+        Workspace.Deactivate();
+    }
 
     private Task NewBoard() => Workspace.CreateBoardAsync(null);
 }

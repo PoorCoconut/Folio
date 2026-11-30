@@ -14,6 +14,14 @@ else if (_loading)
         <p class="empty-hint">Opening board</p>
     </div>
 }
+else if (_failed)
+{
+    <div class="empty-stage">
+        <p class="empty-title">This board did not open</p>
+        <p class="empty-hint">@_failure</p>
+        <button class="btn is-primary" @onclick="Retry">Try again</button>
+    </div>
+}
 else
 {
     <div class="empty-stage">
@@ -28,16 +36,31 @@ else
 
     private BoardSession? _session;
     private bool _loading = true;
+    private bool _failed;
+    private string _failure = "";
 
-    protected override async Task OnParametersSetAsync()
+    protected override Task OnParametersSetAsync() => OpenAsync();
+
+    private async Task OpenAsync()
     {
         _loading = true;
+        _failed = false;
         _session = null;
-        await Workspace.EnsureLoadedAsync();
-        Workspace.Activate(Id);
-        _session = await Workspace.GetSessionAsync(Id);
+        try
+        {
+            await Workspace.EnsureLoadedAsync();
+            Workspace.Activate(Id);
+            _session = await Workspace.GetSessionAsync(Id);
+        }
+        catch (Exception ex)
+        {
+            _failed = true;
+            _failure = ex.Message;
+        }
         _loading = false;
     }
+
+    private Task Retry() => OpenAsync();
 
     protected override void OnInitialized() => Workspace.Changed += OnChanged;
 

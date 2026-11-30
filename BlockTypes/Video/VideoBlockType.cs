@@ -25,6 +25,8 @@ public sealed class VideoBlockType : IBlockType
             ["duration"] = item.Duration,
             ["name"] = item.Name ?? "",
         };
+        if (media.Path is not null) data["path"] = media.Path;
+        if (media.ThumbPath is not null) data["thumbPath"] = media.ThumbPath;
         return new Block(Guid.NewGuid(), boardId, BlockKinds.Video, x, y, w, h, 0, z, false, data);
     }
 }

@@ -6,15 +6,11 @@ Reference boards for artists. Blazor WebAssembly (standalone), .NET 10.
 
     dotnet run
 
-## Connect Supabase (later)
+## Accounts and guests
 
-Open `wwwroot/appsettings.json` and paste the two values from
-Supabase > Project Settings > API:
-
-    "Supabase": { "Url": "https://xxxx.supabase.co", "AnonKey": "eyJ..." }
-
-Only the public anon key goes here. Row Level Security protects the data.
-While both are empty, Folio runs in demo mode with in-memory sample boards.
+Folio opens straight onto a canvas. Everyone starts as a **guest**: their boards are kept in the browser,
+so they are still there next visit, without any account. Signing in (top right) saves boards to the
+database instead, and offers to bring the guest boards along. See `SETUP.md` to turn accounts on.
 
 ## Using the canvas
 
@@ -46,11 +42,11 @@ Trackpad mode (Preferences): scroll pans, pinch zooms.
 
 Inspector fields and the opacity slider update the board live. Each adjustment is one undo step.
 
-Text boxes hug their text: height always follows the content, and width never goes narrower than the
-longest word. A note made by double-clicking grows sideways as you type; dragging its side handle
-switches it to a fixed width that wraps.
+Text boxes hug their text as a minimum: they can be made bigger, never smaller, and the width never goes
+narrower than the longest word. A note made by double-clicking grows sideways as you type; dragging its
+side handle switches it to a fixed width that wraps. Drag it back down to the text's size and it hugs again.
 
-In this demo build, imported images and videos live in the browser and are gone on refresh.
+Pictures and videos are uploaded to private storage for accounts, and kept in the browser for guests.
 
 ## Adding a new kind of block
 
@@ -61,12 +57,13 @@ In this demo build, imported images and videos live in the browser and are gone 
 ## Layout
 
 - `Models/`    plain records: Board, Folder, Block, Preferences, BoardRole
-- `Services/`  storage interface + in-memory demo, workspace state, theme preferences
+- `Services/`  storage (guest, Supabase), sign-in, workspace state, theme preferences
+- `supabase/`  schema.sql: tables, security policies and the storage bucket
 - `Canvas/`    BoardCanvas (the stage), BlockHost (one block)
 - `BlockTypes/` registry + one folder per kind (Image, Video, Text)
 - `Shell/`     sidebar tree, tabs, title-block status bar, preferences popover
 - `Layout/`    MainLayout (the shell frame)
-- `Pages/`     Home, BoardPage, NotFound
+- `Pages/`     Home, BoardPage, Login, Register, NotFound
 - `wwwroot/js/canvas.js`    pan, zoom, selection, drag, resize, rotate, crop, text editing, keys
 - `wwwroot/js/ingest.js`    paste/drop import: thumbnails, video posters, size limits
 - `wwwroot/css/themes.css`  theme tokens (four presets)

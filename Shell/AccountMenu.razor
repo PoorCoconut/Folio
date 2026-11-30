@@ -1,0 +1,66 @@
+@implements IDisposable
+@inject IAuthService Auth
+@inject WorkspaceState Workspace
+@inject NavigationManager Nav
+
+@* Hidden until Supabase is set up. Until then everyone is a guest and there is nothing to sign in to. *@
+@if (Auth.IsAvailable)
+{
+    <div class="account">
+        @if (Auth.IsSignedIn)
+        {
+            <button class="account-btn"
+                    aria-haspopup="menu"
+                    aria-expanded="@(_open ? "true" : "false")"
+                    title="@Auth.User!.Email"
+                    @onclick="() => _open = !_open">
+                <span class="avatar" aria-hidden="true">@Initial</span>
+                <span class="account-name">@Auth.User!.Email</span>
+            </button>
+
+            @if (_open)
+            {
+                <div class="popover-backdrop" @onclick="() => _open = false"></div>
+                <div class="popover is-account" role="menu">
+                    <section class="pop-section">
+                        <p class="note">Signed in as</p>
+                        <p class="account-email">@Auth.User!.Email</p>
+                        <p class="note">Your boards are saved to your account.</p>
+                        <div class="btn-row">
+                            <button class="btn" disabled="@_busy" @onclick="SignOut">Sign out</button>
+                        </div>
+                    </section>
+                </div>
+            }
+        }
+        else
+        {
+            <span class="guest-tag" title="Your boards are saved on this device only">Guest</span>
+            <a class="btn" href="login">Sign in</a>
+        }
+    </div>
+}
+
+@code {
+    private bool _open;
+    private bool _busy;
+
+    private string Initial => string.IsNullOrEmpty(Auth.User?.Email) ? "?" : Auth.User!.Email[..1].ToUpperInvariant();
+
+    protected override void OnInitialized() => Auth.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private async Task SignOut()
+    {
+        _busy = true;
+        await Workspace.FlushAllAsync(); // save what is pending to the account before leaving it
+        await Auth.SignOutAsync();
+        await Workspace.ResetAsync(); // the guest's own boards come back
+        _open = false;
+        _busy = false;
+        Nav.NavigateTo("");
+    }
+
+    public void Dispose() => Auth.Changed -= OnChanged;
+}

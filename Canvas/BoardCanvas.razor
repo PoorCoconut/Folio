@@ -54,6 +54,7 @@
     private Guid? _pendingEdit;
     private Guid? _cropMode;
     private MenuState? _menu;
+    private LiveDto? _live;
     private string? _notice;
     private CancellationTokenSource? _noticeCts;
 
@@ -78,6 +79,7 @@
         Session = Session,
         Blocks = Selected,
         CropActive = _cropMode is not null,
+        Live = _live,
         ToggleCrop = ToggleCropAsync,
     };
 
@@ -155,20 +157,41 @@
         StateHasChanged();
     }
 
-    private void ShowNotice(string text)
+    private void ShowNotice(string text, int milliseconds = 4500)
     {
         _noticeCts?.Cancel();
         _noticeCts = new CancellationTokenSource();
         _notice = text;
         StateHasChanged();
-        _ = ClearNoticeAsync(_noticeCts.Token);
+        _ = ClearNoticeAsync(milliseconds, _noticeCts.Token);
     }
 
-    private async Task ClearNoticeAsync(CancellationToken ct)
+    private void ClearNotice()
+    {
+        _noticeCts?.Cancel();
+        _notice = null;
+        StateHasChanged();
+    }
+
+    /// <summary>Uploading to an account can take a few seconds. Say so, but only if it really is slow.</summary>
+    private async Task NoticeIfSlowAsync(string text, CancellationToken ct)
     {
         try
         {
-            await Task.Delay(4500, ct);
+            await Task.Delay(700, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        ShowNotice(text, 120_000);
+    }
+
+    private async Task ClearNoticeAsync(int milliseconds, CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(milliseconds, ct);
         }
         catch (OperationCanceledException)
         {
@@ -196,6 +219,20 @@
     }
 
     [JSInvokable]
+    public void OnLive(LiveDto[] items)
+    {
+        _live = items.Length == 1 ? items[0] : null;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnLiveEnd()
+    {
+        _live = null;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
     public void OnCropModeEnded()
     {
         _cropMode = null;
@@ -218,7 +255,13 @@
             {
                 // Dragging a side handle sets a width yourself, so the box stops growing sideways as you type.
                 var rect = item;
-                Session.Update([id], b => (b with { X = rect.X, Y = rect.Y, W = rect.W, H = rect.H }).WithData("autoW", false));
+                Session.Update([id], b =>
+                {
+                    var next = (b with { X = rect.X, Y = rect.Y, W = rect.W, H = rect.H })
+                        .WithFlag("fixedH", rect.FixedH == true);
+                    // Only drags on a side handle choose a width. A drag on the top or bottom keeps "grow as you type".
+                    return rect.FixedW == true ? next.WithData("autoW", false) : next;
+                });
             }
             else
             {
@@ -329,6 +372,14 @@
         var z = Session.NextZ;
         var blocks = new List<Block>();
 
+        using var slow = new CancellationTokenSource();
+        var showedSlowNotice = false;
+        if (batch.Items.Any(i => i.Kind != "text"))
+        {
+            _ = NoticeIfSlowAsync("Uploading. This can take a moment.", slow.Token);
+            showedSlowNotice = true;
+        }
+
         foreach (var item in batch.Items)
         {
             try
@@ -363,11 +414,14 @@
                 rowHeight = Math.Max(rowHeight, block.H);
                 z++;
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                ShowNotice($"Could not add {item.Name ?? "that item"}");
+                ShowNotice($"Could not add {item.Name ?? "that item"}. {ex.Message}", 9000);
             }
         }
+
+        slow.Cancel();
+        if (showedSlowNotice && _notice is { } current && current.StartsWith("Uploading", StringComparison.Ordinal)) ClearNotice();
 
         if (blocks.Count == 0) return;
 

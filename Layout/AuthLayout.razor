@@ -1,0 +1,26 @@
+@inherits LayoutComponentBase
+@inject IAuthService Auth
+
+@* A plain centred card for the sign-in and register pages. *@
+@if (_ready)
+{
+    <div class="auth-page">
+        <div class="auth-card">
+            <div class="auth-brand">
+                <Icon Name="frame" Size="20" />
+                <span class="brand">Folio</span>
+            </div>
+            @Body
+        </div>
+    </div>
+}
+
+@code {
+    private bool _ready;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Auth.InitAsync();
+        _ready = true;
+    }
+}

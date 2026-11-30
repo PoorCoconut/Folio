@@ -16,6 +16,7 @@ export const LIMITS = {
 /** mediaId -> { full: Blob, thumb: Blob }. Read by the uploader in phase 4. */
 const media = new Map();
 export const getMedia = (id) => media.get(id);
+export const registerMedia = (id, full, thumb) => media.set(id, { full, thumb });
 
 const uid = () =>
   typeof crypto !== 'undefined' && crypto.randomUUID
@@ -278,4 +279,53 @@ export async function textToItems(text, limits = LIMITS) {
   if (URL_RE.test(t) && looksLikeImage(t)) return linkToItems(t, limits);
 
   return { items: [{ kind: 'text', text: t.slice(0, 10000) }], notices: [] };
+}
+
+// ---- upload to Supabase Storage ---------------------------------------------------------
+
+const EXT = {
+  'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif',
+  'image/bmp': 'bmp', 'image/svg+xml': 'svg', 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov',
+};
+
+async function putObject(cfg, path, blob) {
+  const res = await fetch(`${cfg.url}/storage/v1/object/media/${path.split('/').map(encodeURIComponent).join('/')}`, {
+    method: 'POST',
+    headers: {
+      apikey: cfg.anonKey,
+      Authorization: `Bearer ${cfg.token}`,
+      'x-upsert': 'true',
+      'Content-Type': blob.type || 'application/octet-stream',
+    },
+    body: blob,
+  });
+  if (!res.ok) {
+    let detail = '';
+    try {
+      detail = (await res.json()).message || '';
+    } catch {
+      /* not json */
+    }
+    throw new Error(detail || `Upload failed (${res.status})`);
+  }
+}
+
+/**
+ * Uploads a picture or video (and its thumbnail) to the private "media" bucket, under the person's
+ * own folder. Returns the storage paths, or null for a link with nothing to upload.
+ */
+export async function uploadMedia(mediaId, cfg) {
+  const m = media.get(mediaId);
+  if (!m || !m.full) return null;
+
+  const base = `${cfg.ownerId}/${mediaId}`;
+  const path = `${base}/full.${EXT[m.full.type] || 'bin'}`;
+  await putObject(cfg, path, m.full);
+
+  let thumbPath = null;
+  if (m.thumb && m.thumb !== m.full) {
+    thumbPath = `${base}/thumb.${EXT[m.thumb.type] || 'webp'}`;
+    await putObject(cfg, thumbPath, m.thumb);
+  }
+  return { path, thumbPath };
 }

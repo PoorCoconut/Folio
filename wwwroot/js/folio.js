@@ -26,6 +26,17 @@
 
   window.folio = {
     prefs: { load, save },
+    kv: {
+      get(key) {
+        try { return localStorage.getItem(key); } catch { return null; }
+      },
+      set(key, value) {
+        try { localStorage.setItem(key, value); } catch { /* storage blocked */ }
+      },
+      remove(key) {
+        try { localStorage.removeItem(key); } catch { /* storage blocked */ }
+      },
+    },
     dom: {
       /** Nudge an absolutely positioned element back inside its parent. */
       clamp(el) {

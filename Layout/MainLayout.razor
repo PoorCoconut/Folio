@@ -2,24 +2,38 @@
 @implements IDisposable
 @inject PreferencesService Prefs
 @inject WorkspaceState Workspace
+@inject IAuthService Auth
 
-<div class="shell @(Workspace.SidebarCollapsed ? "shell-collapsed" : "")">
-    <Sidebar />
-    <div class="workarea">
-        <TabBar />
-        <main class="stage">
-            @Body
-        </main>
-        <StatusBar />
+@if (_ready)
+{
+    <div class="shell @(Workspace.SidebarCollapsed ? "shell-collapsed" : "")">
+        <Sidebar />
+        <div class="workarea">
+            <TabBar />
+            <main class="stage">
+                @Body
+            </main>
+            <StatusBar />
+        </div>
     </div>
-</div>
+
+    <NoticeHost />
+    <ImportGuestDialog />
+}
 
 @code {
+    private bool _ready;
+
     protected override async Task OnInitializedAsync()
     {
         Workspace.Changed += OnChanged;
+
+        // Find out who this is and load their boards before showing anything, so a signed-in person
+        // never briefly sees the guest's boards.
+        await Auth.InitAsync();
         await Prefs.InitAsync();
         await Workspace.EnsureLoadedAsync();
+        _ready = true;
     }
 
     private void OnChanged() => InvokeAsync(StateHasChanged);

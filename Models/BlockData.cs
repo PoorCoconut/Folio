@@ -30,6 +30,30 @@ public static class BlockData
 
     public static Block WithData(this Block b, string key, string value) => b.SetData(key, JsonValue.Create(value));
 
+    /// <summary>
+    /// Pictures and videos are found again by id (and storage path) when a board opens, with fresh URLs.
+    /// The URLs a block carries while open are temporary, so they are not saved.
+    /// </summary>
+    public static Block ForStorage(this Block b)
+    {
+        if (b.Data is null || b.Str("mediaId") is null || b.Flag("linked")) return b;
+        var data = (JsonObject)b.Data.DeepClone();
+        data.Remove("src");
+        data.Remove("thumb");
+        data.Remove("poster");
+        return b with { Data = data };
+    }
+
+    /// <summary>Gives an opened picture or video its working URLs.</summary>
+    public static Block WithUrls(this Block b, string full, string thumb) =>
+        b.Kind == BlockKinds.Video
+            ? b.WithData("src", full).WithData("poster", thumb)
+            : b.WithData("src", full).WithData("thumb", thumb);
+
+    /// <summary>Stores a true flag, or removes the key when false so saved data stays tidy.</summary>
+    public static Block WithFlag(this Block b, string key, bool on) =>
+        on ? b.WithData(key, true) : b.WithoutData(key);
+
     public static Block WithoutData(this Block b, string key) => b.SetData(key, null);
 
     private static Block SetData(this Block b, string key, JsonNode? value)

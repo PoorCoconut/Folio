@@ -55,6 +55,9 @@ export function create(vp, world, overlay, dotNet, opts) {
   const cursorEl = document.getElementById('tb-cursor');
 
   let viewTimer = 0;
+  let liveFrame = 0;
+  let livePending = null;
+  let liveActive = false;
   let lodTimer = 0;
   let cursorFrame = 0;
   let lastPointer = null;
@@ -64,6 +67,27 @@ export function create(vp, world, overlay, dotNet, opts) {
 
   function call(method, ...args) {
     dotNet.invokeMethodAsync(method, ...args).catch((err) => console.error(`Folio: ${method} failed`, err));
+  }
+
+  /** Streams the current numbers of the block being moved, resized or rotated to the inspector. */
+  function liveReport(info) {
+    liveActive = true;
+    livePending = info;
+    if (liveFrame) return;
+    liveFrame = requestAnimationFrame(() => {
+      liveFrame = 0;
+      if (livePending) call('OnLive', [livePending]);
+      livePending = null;
+    });
+  }
+
+  function liveEnd() {
+    if (!liveActive) return;
+    liveActive = false;
+    livePending = null;
+    if (liveFrame) cancelAnimationFrame(liveFrame);
+    liveFrame = 0;
+    call('OnLiveEnd');
   }
 
   function notifySelection() {
@@ -280,12 +304,14 @@ export function create(vp, world, overlay, dotNet, opts) {
 
       const r = readRect(el);
       const auto = el.dataset.autow === 'true';
-      const stamp = `${textEl.textContent}|${textEl.getAttribute('style')}|${auto}`;
+      const fixedH = el.dataset.fixedh === 'true';
+      const stamp = `${textEl.textContent}|${textEl.getAttribute('style')}|${auto}|${fixedH}`;
       if (el._fit === `${stamp}|${r.w}|${r.h}`) continue; // nothing changed since we last checked
 
       const m = textMetrics(textEl, auto);
       const w = auto ? m.natural : Math.max(r.w, m.longest);
-      const h = m.heightAt(w);
+      const need = m.heightAt(w);
+      const h = fixedH ? Math.max(r.h, need) : need;
       el._fit = `${stamp}|${w}|${h}`;
       if (Math.abs(w - r.w) > 1 || Math.abs(h - r.h) > 1) fixes.push({ id: el.dataset.id, w, h });
     }
@@ -352,12 +378,10 @@ export function create(vp, world, overlay, dotNet, opts) {
       const sin = Math.sin(t);
       const at = (lx, ly) => ({ x: cx + lx * cos - ly * sin, y: cy + lx * sin + ly * cos });
 
-      // Text hugs its text vertically, so it only gets side handles.
-      const dirs = one.kind === 'text' ? ['w', 'e'] : ['nw', 'ne', 'se', 'sw'];
-      if (one.kind !== 'text') {
-        if (s.w >= 40) dirs.push('n', 's');
-        if (s.h >= 40) dirs.push('w', 'e');
-      }
+      const dirs = ['nw', 'ne', 'se', 'sw'];
+      if (s.w >= 40) dirs.push('n', 's');
+      // A line of text is short but still needs its side handles, since that is how you set its width.
+      if (s.h >= 40 || one.kind === 'text') dirs.push('w', 'e');
       for (const d of dirs) {
         const lx = d.includes('w') ? -s.w / 2 : d.includes('e') ? s.w / 2 : 0;
         const ly = d.includes('n') ? -s.h / 2 : d.includes('s') ? s.h / 2 : 0;
@@ -414,6 +438,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       }
     } else if (m.type === 'resize') {
       writeRect(m.el, m.rect0);
+      restoreTextWrap(m);
     } else if (m.type === 'rotate') {
       setRotation(m.el, m.r0);
     } else if (m.type === 'marquee') {
@@ -422,7 +447,14 @@ export function create(vp, world, overlay, dotNet, opts) {
       notifySelection();
     }
     endMode();
+    liveEnd();
     syncOverlay();
+  }
+
+  function restoreTextWrap(m) {
+    if (!m.textPrev) return;
+    m.textPrev.el.style.whiteSpace = m.textPrev.ws;
+    m.textPrev.el.style.overflowWrap = m.textPrev.ow;
   }
 
   function onPointerDown(e) {
@@ -517,7 +549,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       bx: b.x,
       by: b.y,
       moved: false,
-      items: items.map((it) => ({ id: it.id, el: it.el, x: it.x, y: it.y, nx: it.x, ny: it.y })),
+      items: items.map((it) => ({ id: it.id, el: it.el, x: it.x, y: it.y, nx: it.x, ny: it.y, w: it.w, h: it.h, r: it.r })),
     };
   }
 
@@ -533,8 +565,19 @@ export function create(vp, world, overlay, dotNet, opts) {
     const it = items[0];
     const crop = st.cropId === it.id ? parseCrop(it.el) : null;
     const textEl = it.kind === 'text' ? it.el.querySelector('.text-content') : null;
+    let textPrev = null;
+    if (textEl) {
+      // A note that grows sideways cannot wrap. Switch it to wrapping for the drag so the preview
+      // shows the new line breaks from the very first move.
+      textPrev = { el: textEl, ws: textEl.style.whiteSpace, ow: textEl.style.overflowWrap };
+      textEl.style.whiteSpace = 'pre-wrap';
+      textEl.style.overflowWrap = 'anywhere';
+    }
     st.mode = {
       tm: textEl ? textMetrics(textEl, false) : null,
+      textPrev,
+      fixedH: it.el.dataset.fixedh === 'true',
+      needH: 0,
       type: 'resize',
       id: e.pointerId,
       sx: e.clientX,
@@ -615,13 +658,23 @@ export function create(vp, world, overlay, dotNet, opts) {
     }
 
     if (m.tm) {
-      // Text can never be narrower than its longest word, and its height always fits the text.
+      // Text can never be narrower than its longest word, nor shorter than the text needs.
       if (x2 - x1 < m.tm.longest) {
         if (west) x1 = x2 - m.tm.longest;
         else x2 = x1 + m.tm.longest;
       }
-      y1 = -h / 2;
-      y2 = y1 + m.tm.heightAt(x2 - x1);
+      const needH = m.tm.heightAt(x2 - x1);
+      m.needH = needH;
+      if (north || south) {
+        if (y2 - y1 < needH) {
+          if (north) y1 = y2 - needH;
+          else y2 = y1 + needH;
+        }
+      } else {
+        // Only the width changed. Keep a height the person chose, unless the text now needs more.
+        y1 = -h / 2;
+        y2 = y1 + Math.max(m.fixedH ? h : needH, needH);
+      }
     }
 
     // Corners keep the block's proportions unless Shift is held (never in crop mode).
@@ -644,6 +697,10 @@ export function create(vp, world, overlay, dotNet, opts) {
     const rect = { x: r2(ncx - lw / 2), y: r2(ncy - lh / 2), w: r2(lw), h: r2(lh) };
 
     const result = { rect };
+    if (m.tm) {
+      // A height taller than the text is the person's choice and sticks; one that hugs the text keeps tracking it.
+      result.text = { fixedH: lh - m.needH > 1, fixedW: west || east };
+    }
     if (m.crop) {
       const round4 = (v) => Math.round(v * 10000) / 10000;
       result.crop = {
@@ -672,6 +729,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       cx: cxClient,
       cy: cyClient,
       r0: it.r,
+      rect: { x: it.x, y: it.y, w: it.w, h: it.h },
       a0: Math.atan2(e.clientY - cyClient, e.clientX - cxClient),
       r: it.r,
       changed: false,
@@ -720,6 +778,10 @@ export function create(vp, world, overlay, dotNet, opts) {
           it.el.style.top = px(it.ny);
         }
         m.moved = dx !== 0 || dy !== 0;
+        if (m.items.length === 1) {
+          const it = m.items[0];
+          liveReport({ id: it.id, x: it.nx, y: it.ny, w: it.w, h: it.h, r: it.r });
+        }
         syncOverlay();
         break;
       }
@@ -730,6 +792,7 @@ export function create(vp, world, overlay, dotNet, opts) {
         const r = res.rect;
         m.changed = r.x !== m.rect0.x || r.y !== m.rect0.y || r.w !== m.rect0.w || r.h !== m.rect0.h;
         writeRect(m.el, r);
+        liveReport({ id: m.itemId, x: r.x, y: r.y, w: r.w, h: r.h, r: m.r });
         syncOverlay();
         break;
       }
@@ -742,6 +805,7 @@ export function create(vp, world, overlay, dotNet, opts) {
         m.r = deg;
         m.changed = deg !== m.r0;
         setRotation(m.el, deg);
+        liveReport({ id: m.itemId, x: m.rect.x, y: m.rect.y, w: m.rect.w, h: m.rect.h, r: deg });
         syncOverlay();
         break;
       }
@@ -808,8 +872,11 @@ export function create(vp, world, overlay, dotNet, opts) {
           if (m.result.crop) {
             call('OnCropped', { id: m.itemId, x: r.x, y: r.y, w: r.w, h: r.h, ...m.result.crop });
           } else {
-            call('OnResized', [{ id: m.itemId, x: r.x, y: r.y, w: r.w, h: r.h }]);
+            const t = m.result.text || {};
+            call('OnResized', [{ id: m.itemId, x: r.x, y: r.y, w: r.w, h: r.h, fixedH: t.fixedH, fixedW: t.fixedW }]);
           }
+        } else {
+          restoreTextWrap(m);
         }
         break;
 
@@ -829,6 +896,7 @@ export function create(vp, world, overlay, dotNet, opts) {
     }
 
     endMode();
+    liveEnd();
     syncOverlay();
   }
 
@@ -886,7 +954,8 @@ export function create(vp, world, overlay, dotNet, opts) {
     const m = textMetrics(ed.textEl, ed.auto, value);
     const minAuto = parseFloat(getComputedStyle(ed.textEl).fontSize) * 2;
     ed.w = ed.auto ? Math.max(m.natural, minAuto) : Math.max(ed.rect.w, m.longest);
-    ed.h = m.heightAt(ed.w);
+    const need = m.heightAt(ed.w);
+    ed.h = ed.fixedH ? Math.max(ed.rect.h, need) : need;
 
     // What the editor itself needs on screen, so what you type is always fully visible.
     ta.style.width = px(ed.w * st.z);
@@ -910,6 +979,7 @@ export function create(vp, world, overlay, dotNet, opts) {
     const cs = getComputedStyle(textEl);
     const lineHeight = parseFloat(cs.lineHeight);
     const auto = el.dataset.autow === 'true';
+    const fixedH = el.dataset.fixedh === 'true';
 
     const ta = document.createElement('textarea');
     ta.className = 'text-editor';
@@ -929,7 +999,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       transform: r.r ? `rotate(${r.r}deg)` : '',
     });
 
-    st.edit = { id, el, textEl, ta, auto, rect: r, w: r.w, h: r.h, original: textEl.textContent, isNew: !!isNew, cancelled: false };
+    st.edit = { id, el, textEl, ta, auto, fixedH, rect: r, w: r.w, h: r.h, original: textEl.textContent, isNew: !!isNew, cancelled: false };
     el.dataset.editing = 'true';
     syncOverlay(); // hides the selection box; the editor has its own outline
 

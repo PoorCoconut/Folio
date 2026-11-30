@@ -1,0 +1,83 @@
+@implements IDisposable
+@inject GuestImporter Importer
+@inject WorkspaceState Workspace
+@inject NoticeService Notices
+
+@if (Importer.PromptOpen)
+{
+    <div class="modal-backdrop"></div>
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Bring your guest boards along">
+        <h2 class="pop-title">Bring your guest boards along?</h2>
+        <p class="modal-text">@Question</p>
+
+        @if (_busy)
+        {
+            <p class="note" role="status">@_status</p>
+        }
+        @if (_error is not null)
+        {
+            <p class="note is-warn" role="alert">@_error</p>
+        }
+
+        <div class="btn-row">
+            <button class="btn is-primary" disabled="@_busy" @onclick="Import">Add to my account</button>
+            <button class="btn" disabled="@_busy" @onclick="Skip">Not now</button>
+        </div>
+        <p class="note">"Not now" leaves them on this device as your guest boards. You are asked again next time you sign in.</p>
+    </div>
+}
+
+@code {
+    private int _count = 1;
+
+    private string Question => _count == 1
+        ? "You made a board as a guest on this device. Add it to your account so it is saved there?"
+        : $"You made {_count} boards as a guest on this device. Add them to your account so they are saved there?";
+    private bool _busy;
+    private bool _wasOpen;
+    private string _status = "";
+    private string? _error;
+
+    protected override void OnInitialized() => Importer.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(async () =>
+    {
+        if (Importer.PromptOpen && !_wasOpen)
+        {
+            _error = null;
+            _count = Math.Max(1, await Importer.CountBoardsAsync());
+        }
+        _wasOpen = Importer.PromptOpen;
+        StateHasChanged();
+    });
+
+    private async Task Import()
+    {
+        _busy = true;
+        _error = null;
+        _status = "Starting";
+        try
+        {
+            var failed = await Importer.ImportAsync(message =>
+            {
+                _status = message;
+                InvokeAsync(StateHasChanged);
+            });
+
+            await Workspace.ResetAsync();
+            await Workspace.OpenStartBoardAsync();
+            Importer.ClosePrompt();
+            if (failed > 0)
+                Notices.Show($"{failed} picture or video could not be uploaded, so those boards may show gaps.", 9000);
+        }
+        catch (Exception ex)
+        {
+            _error = $"The import did not finish: {ex.Message}";
+        }
+        _busy = false;
+    }
+
+    private void Skip() => Importer.ClosePrompt();
+
+    public void Dispose() => Importer.Changed -= OnChanged;
+}

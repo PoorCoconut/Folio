@@ -1,0 +1,118 @@
+@page "/register"
+@layout AuthLayout
+@inject IAuthService Auth
+@inject WorkspaceState Workspace
+@inject GuestImporter Importer
+@inject NavigationManager Nav
+
+<PageTitle>Create an account - Folio</PageTitle>
+
+<h1 class="auth-title">Create an account</h1>
+
+@if (!Auth.IsAvailable)
+{
+    <p class="note is-warn">
+        Accounts are not set up yet. Add your Supabase URL and key to wwwroot/appsettings.json
+        (see SETUP.md). Until then you can use Folio as a guest.
+    </p>
+}
+
+@if (_confirmSent)
+{
+    <p class="note" role="status">
+        Almost there. We sent a confirmation link to <strong>@_email</strong>. Open it, then come back and sign in.
+    </p>
+    <div class="btn-row">
+        <a class="btn is-primary" href="login">Go to sign in</a>
+    </div>
+}
+else
+{
+    <form class="auth-form" @onsubmit="Submit" @onsubmit:preventDefault="true">
+        <label class="field field-stack">
+            <span class="field-label">Email</span>
+            <input class="field-input" type="email" autocomplete="email" required
+                   @bind="_email" @bind:event="oninput" disabled="@_busy" />
+        </label>
+
+        <label class="field field-stack">
+            <span class="field-label">Password</span>
+            <input class="field-input" type="password" autocomplete="new-password" required minlength="6"
+                   @bind="_password" @bind:event="oninput" disabled="@_busy" />
+        </label>
+
+        <label class="field field-stack">
+            <span class="field-label">Repeat password</span>
+            <input class="field-input" type="password" autocomplete="new-password" required
+                   @bind="_repeat" @bind:event="oninput" disabled="@_busy" />
+        </label>
+
+        @if (_error is not null)
+        {
+            <p class="note is-warn" role="alert">@_error</p>
+        }
+
+        <div class="btn-row">
+            <button type="submit" class="btn is-primary" disabled="@(_busy || !Auth.IsAvailable)">
+                @(_busy ? "Creating" : "Create account")
+            </button>
+        </div>
+    </form>
+}
+
+<p class="auth-links">
+    Already have an account? <a href="login">Sign in</a>.<br />
+    Or <a href="">carry on as a guest</a>. Your boards stay on this device.
+</p>
+
+@code {
+    private string _email = "";
+    private string _password = "";
+    private string _repeat = "";
+    private string? _error;
+    private bool _busy;
+    private bool _confirmSent;
+
+    private async Task Submit()
+    {
+        if (_busy) return;
+        if (string.IsNullOrWhiteSpace(_email) || !_email.Contains('@'))
+        {
+            _error = "Enter a valid email address.";
+            return;
+        }
+        if (_password.Length < 6)
+        {
+            _error = "Use a password with at least 6 characters.";
+            return;
+        }
+        if (_password != _repeat)
+        {
+            _error = "The two passwords are different.";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        await Workspace.FlushAllAsync();
+        var result = await Auth.SignUpAsync(_email, _password);
+        if (result.Error is not null)
+        {
+            _error = result.Error;
+            _busy = false;
+            return;
+        }
+
+        if (result.NeedsConfirmation)
+        {
+            _confirmSent = true;
+            _busy = false;
+            return;
+        }
+
+        await Workspace.ResetAsync();
+        if (await Importer.HasGuestDataAsync()) Importer.OpenPrompt();
+        Nav.NavigateTo("");
+    }
+}

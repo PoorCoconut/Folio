@@ -9,6 +9,7 @@
      data-rot="@Rot"
      data-crop="@CropAttr"
      data-autow="@(Block.Kind == BlockKinds.Text && Block.Flag("autoW") ? "true" : null)"
+     data-fixedh="@(Block.Kind == BlockKinds.Text && Block.Flag("fixedH") ? "true" : null)"
      data-locked="@(Block.Locked ? "true" : null)"
      style="@StyleText">
     @if (Registry.TryGet(Block.Kind, out var type))

@@ -1,0 +1,15 @@
+@implements IDisposable
+@inject NoticeService Notices
+
+@if (Notices.Current is { } message)
+{
+    <div class="toast is-global" role="status">@message</div>
+}
+
+@code {
+    protected override void OnInitialized() => Notices.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Notices.Changed -= OnChanged;
+}

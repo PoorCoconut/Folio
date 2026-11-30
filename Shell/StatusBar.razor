@@ -1,6 +1,6 @@
 @implements IDisposable
 @inject WorkspaceState Workspace
-@inject SupabaseOptions Supabase
+@inject IAuthService Auth
 
 @* Laid out like the title block on a drawing sheet: small label above, value below.
    The Scale and Cursor values are written by canvas.js (ids tb-scale and tb-cursor). *@
@@ -83,14 +83,15 @@
 
     private bool? Snapping => Workspace.ActiveBoard?.Grid.Snap;
 
-    private string StorageText => !Supabase.IsConfigured
-        ? "Demo, not saved"
+    // A guest's boards are kept in this browser; an account's boards are saved to the database.
+    private string StorageText => !Auth.IsSignedIn
+        ? Workspace.ActiveSession?.State == SaveState.Pending ? "Saving to this device" : "Guest, on this device"
         : Workspace.ActiveSession?.State switch
         {
             SaveState.Pending => "Unsaved changes",
             SaveState.Saving => "Saving",
-            SaveState.Failed => "Save failed",
-            _ => "Saved",
+            SaveState.Failed => "Save failed, retrying",
+            _ => "Saved to your account",
         };
 
     protected override void OnInitialized() => Workspace.Changed += OnChanged;

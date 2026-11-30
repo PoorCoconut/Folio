@@ -167,3 +167,75 @@
 .tb-desc { min-width: 0; margin-left: 8px; overflow: hidden; text-overflow: ellipsis; color: var(--ink-dim); font-size: 13px; }
 
 .popover.is-up { top: auto; bottom: calc(100% + 1px); left: 8px; right: auto; width: 340px; }
+
+/* ---- account ---------------------------------------------------------------------------- */
+
+.account { display: flex; align-items: center; gap: 8px; margin-right: 4px; }
+.guest-tag { color: var(--ink-dim); font-size: 13.5px; }
+.account .btn { height: 26px; }
+
+.account-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 220px;
+  height: 28px;
+  padding: 0 8px 0 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+.account-btn:hover { background: var(--raised); }
+.avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.account-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.account-email { margin: 2px 0 8px; font-weight: 600; overflow-wrap: anywhere; }
+.popover.is-account { right: 6px; width: 260px; }
+
+@media (max-width: 760px) {
+  .account-name, .guest-tag { display: none; }
+}
+
+/* ---- sign-in and register pages --------------------------------------------------------- */
+
+.auth-page { min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--canvas); overflow-y: auto; }
+.auth-card {
+  width: min(380px, 100%);
+  padding: 24px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+}
+.auth-brand { display: flex; align-items: center; gap: 8px; margin-bottom: 18px; color: var(--accent); }
+.auth-title { margin: 0 0 14px; font-size: 20px; font-weight: 600; }
+.auth-form { display: grid; gap: 4px; }
+.auth-links { margin-top: 18px; color: var(--ink-dim); font-size: 13.5px; line-height: 1.6; }
+.auth-form .btn-row { margin-top: 6px; }
+
+/* ---- modal and app-level notice --------------------------------------------------------- */
+
+.modal-backdrop { position: fixed; inset: 0; z-index: 60; background: rgb(0 0 0 / 0.5); }
+.modal {
+  position: fixed;
+  z-index: 61;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(420px, calc(100vw - 32px));
+  padding: 20px;
+  background: var(--raised);
+  border: 1px solid var(--line-strong);
+  display: grid;
+  gap: 12px;
+}
+.modal-text { margin: 0; line-height: 1.45; }
+
+.toast.is-global { position: fixed; bottom: 64px; z-index: 70; }

@@ -13,23 +13,30 @@ builder.RootComponents.Add<HeadOutlet>("head::after");
 
 builder.Services.AddScoped(sp => new HttpClient { BaseAddress = new Uri(builder.HostEnvironment.BaseAddress) });
 
-// Supabase connection comes from wwwroot/appsettings.json. Leave it empty and Folio runs in demo mode.
+// Supabase connection comes from wwwroot/appsettings.json. Leave it empty and Folio works for guests only.
 var supabase = new SupabaseOptions(
     builder.Configuration["Supabase:Url"],
     builder.Configuration["Supabase:AnonKey"]);
 builder.Services.AddSingleton(supabase);
+builder.Services.AddSingleton(sp => new SupabaseApi(supabase, new HttpClient()));
 
-// Phase 4 swaps this for the Supabase implementation when supabase.IsConfigured is true.
-builder.Services.AddSingleton<IBoardRepository, InMemoryBoardRepository>();
+// Who is using Folio, and where their boards live: guests on this device, accounts in Supabase.
+builder.Services.AddSingleton<IAuthService, SupabaseAuthService>();
+builder.Services.AddSingleton<GuestStore>();
+builder.Services.AddSingleton<GuestBoardRepository>();
+builder.Services.AddSingleton<GuestMediaStore>();
+builder.Services.AddSingleton<SupabaseBoardRepository>();
+builder.Services.AddSingleton<SupabaseMediaStore>();
+builder.Services.AddSingleton<IBoardRepository, RoutedBoardRepository>();
+builder.Services.AddSingleton<IMediaStore, RoutedMediaStore>();
+builder.Services.AddSingleton<GuestImporter>();
+builder.Services.AddSingleton<NoticeService>();
 
 // Every kind of block registers here. A new kind is one class, one view, and one line below.
 builder.Services.AddSingleton(new BlockRegistry()
     .Add(new ImageBlockType())
     .Add(new VideoBlockType())
     .Add(new TextBlockType()));
-
-// Demo: files stay in the browser. Phase 4 swaps in a Supabase Storage uploader.
-builder.Services.AddSingleton<IMediaStore, LocalMediaStore>();
 
 builder.Services.AddScoped<PreferencesService>();
 builder.Services.AddScoped<WorkspaceState>();

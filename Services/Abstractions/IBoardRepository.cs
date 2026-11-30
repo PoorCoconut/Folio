@@ -3,8 +3,8 @@ using Folio.Models;
 namespace Folio.Services;
 
 /// <summary>
-/// Everything the app needs from storage. The demo build uses an in-memory version;
-/// the Supabase version replaces it without touching any component.
+/// Everything the app needs from storage. Guests use a copy kept in the browser;
+/// signed-in people use the Supabase database. No component knows which.
 /// </summary>
 public interface IBoardRepository
 {

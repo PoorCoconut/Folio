@@ -10,22 +10,23 @@
         }
     </header>
 
-    @if (Single is { } one)
+    @if (Single is { } real)
     {
+        var one = Shown(real);
         <section class="insp-section">
             <h3 class="insp-label">Position and size</h3>
             <div class="field-grid">
                 <NumberField Label="X" Value="one.X" Disabled="@Locked" OnInput="SetX" OnCommit="Commit" />
                 <NumberField Label="Y" Value="one.Y" Disabled="@Locked" OnInput="SetY" OnCommit="Commit" />
                 <NumberField Label="W" Value="one.W" Min="1" Disabled="@Locked" OnInput="SetW" OnCommit="Commit" />
-                <NumberField Label="H" Value="one.H" Min="1" Disabled="@(Locked || one.Kind == BlockKinds.Text)" OnInput="SetH" OnCommit="Commit" />
+                <NumberField Label="H" Value="one.H" Min="1" Disabled="@Locked" OnInput="SetH" OnCommit="Commit" />
             </div>
             <div class="field-grid">
                 <NumberField Label="Angle" Value="one.Rotation" Step="1" Disabled="@Locked" OnInput="SetRotation" OnCommit="CommitRotation" />
             </div>
             @if (one.Kind == BlockKinds.Text)
             {
-                <p class="note">Text boxes hug their text, so the height follows it.</p>
+                <p class="note">A text box can be bigger than its text, never smaller.</p>
             }
         </section>
     }
@@ -136,7 +137,21 @@
         return Task.CompletedTask;
     }
 
-    private Task SetH(double v) { Live(b => b with { H = Math.Max(1, v) }); return Task.CompletedTask; }
+    private Task SetH(double v)
+    {
+        Live(b =>
+        {
+            var next = b with { H = Math.Max(1, v) };
+            return b.Kind == BlockKinds.Text ? next.WithData("fixedH", true) : next;
+        });
+        return Task.CompletedTask;
+    }
+
+    /// <summary>While a drag is in progress, show its numbers instead of the saved ones.</summary>
+    private Block Shown(Block b) =>
+        Context.Live is { } l && l.Id == b.Id.ToString()
+            ? b with { X = l.X, Y = l.Y, W = l.W, H = l.H, Rotation = l.R }
+            : b;
 
     private Task SetRotation(double v)
     {

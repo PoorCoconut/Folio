@@ -1,0 +1,81 @@
+@page "/login"
+@layout AuthLayout
+@inject IAuthService Auth
+@inject WorkspaceState Workspace
+@inject GuestImporter Importer
+@inject NavigationManager Nav
+
+<PageTitle>Sign in - Folio</PageTitle>
+
+<h1 class="auth-title">Sign in</h1>
+
+@if (!Auth.IsAvailable)
+{
+    <p class="note is-warn">
+        Accounts are not set up yet. Add your Supabase URL and key to wwwroot/appsettings.json
+        (see SETUP.md). Until then you can use Folio as a guest.
+    </p>
+}
+
+<form class="auth-form" @onsubmit="Submit" @onsubmit:preventDefault="true">
+    <label class="field field-stack">
+        <span class="field-label">Email</span>
+        <input class="field-input" type="email" autocomplete="email" required
+               @bind="_email" @bind:event="oninput" disabled="@_busy" />
+    </label>
+
+    <label class="field field-stack">
+        <span class="field-label">Password</span>
+        <input class="field-input" type="password" autocomplete="current-password" required
+               @bind="_password" @bind:event="oninput" disabled="@_busy" />
+    </label>
+
+    @if (_error is not null)
+    {
+        <p class="note is-warn" role="alert">@_error</p>
+    }
+
+    <div class="btn-row">
+        <button type="submit" class="btn is-primary" disabled="@(_busy || !Auth.IsAvailable)">
+            @(_busy ? "Signing in" : "Sign in")
+        </button>
+    </div>
+</form>
+
+<p class="auth-links">
+    New here? <a href="register">Create an account</a>.<br />
+    Or <a href="">carry on as a guest</a>. Your boards stay on this device.
+</p>
+
+@code {
+    private string _email = "";
+    private string _password = "";
+    private string? _error;
+    private bool _busy;
+
+    private async Task Submit()
+    {
+        if (_busy) return;
+        if (string.IsNullOrWhiteSpace(_email) || string.IsNullOrEmpty(_password))
+        {
+            _error = "Enter your email and password.";
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+
+        await Workspace.FlushAllAsync(); // anything the guest changed stays with the guest
+        var error = await Auth.SignInAsync(_email, _password);
+        if (error is not null)
+        {
+            _error = error;
+            _busy = false;
+            return;
+        }
+
+        await Workspace.ResetAsync(); // now showing the account's boards
+        if (await Importer.HasGuestDataAsync()) Importer.OpenPrompt();
+        Nav.NavigateTo("");
+    }
+}
