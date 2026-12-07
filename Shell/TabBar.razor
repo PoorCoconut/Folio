@@ -32,14 +32,14 @@
         <button class="icon-btn"
                 aria-haspopup="dialog"
                 aria-expanded="@(_prefsOpen ? "true" : "false")"
-                title="Preferences"
-                aria-label="Preferences"
+                title="Settings"
+                aria-label="Settings"
                 @onclick="TogglePrefs">
             <Icon Name="sliders" Size="16" />
         </button>
         @if (_prefsOpen)
         {
-            <PreferencesPanel OnClose="ClosePrefs" />
+            <SettingsDialog OnClose="ClosePrefs" />
         }
     </div>
 </div>

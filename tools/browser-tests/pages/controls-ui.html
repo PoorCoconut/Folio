@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html data-theme="graphite"><head><meta charset="utf-8">
+<link rel="stylesheet" href="css/themes.css"><link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/shell.css"><link rel="stylesheet" href="css/canvas.css">
+</head>
+<body>
+<button id="outside" class="btn">Outside</button>
+<script type="module">
+ window.__keys = [];
+ window.addEventListener('keydown', (e) => window.__keys.push(e.key));
+ window.ui = await import('./js/controls-ui.js');
+ window.ready = true;
+</script></body></html>

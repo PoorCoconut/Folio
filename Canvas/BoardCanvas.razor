@@ -5,6 +5,7 @@
 @inject IJSRuntime Js
 @inject WorkspaceState Workspace
 @inject PreferencesService Prefs
+@inject ControlsService Controls
 @inject IMediaStore Media
 
 @* canvas.js owns pan, zoom, drag, resize, rotate, marquee, keys, paste and drop. C# owns the blocks.
@@ -60,6 +61,7 @@
 
     private string _appliedGrid = "";
     private bool _appliedTrackpad;
+    private string _appliedControls = "";
     private bool _disposed;
 
     private string GridClass => Board.Grid.Style switch
@@ -87,6 +89,7 @@
     {
         Session.Changed += OnSessionChanged;
         Prefs.Changed += OnSessionChanged;
+        Controls.Changed += OnSessionChanged;
     }
 
     private void OnSessionChanged() => InvokeAsync(StateHasChanged);
@@ -97,6 +100,7 @@
 
         if (firstRender)
         {
+            await Controls.InitAsync();
             _module = await Js.InvokeAsync<IJSObjectReference>("import", "./js/canvas.js");
             _self = DotNetObjectReference.Create(this);
             var view = Board.View;
@@ -110,9 +114,11 @@
                     gridSize = Board.Grid.Size,
                     snap = Board.Grid.Snap,
                     trackpad = Prefs.Current.TrackpadMode,
+                    controls = Controls.Overrides,
                 });
             _appliedGrid = GridKey;
             _appliedTrackpad = Prefs.Current.TrackpadMode;
+            _appliedControls = Controls.Overrides;
             await _canvas.InvokeVoidAsync("focus");
         }
 
@@ -128,6 +134,12 @@
         {
             _appliedTrackpad = Prefs.Current.TrackpadMode;
             await _canvas.InvokeVoidAsync("setTrackpad", _appliedTrackpad);
+        }
+
+        if (Controls.Overrides != _appliedControls)
+        {
+            _appliedControls = Controls.Overrides;
+            await _canvas.InvokeVoidAsync("setControls", _appliedControls);
         }
 
         if (_pendingSelection is { } ids)
@@ -465,9 +477,9 @@
         {
             items.Add(new MenuItem("Add text here", "", () => Run(() => CreateTextAt(menu.WorldX, menu.WorldY))));
             items.Add(MenuItem.Sep);
-            items.Add(new MenuItem("Select all", "Ctrl+A", () => CallAsync("selectAll")));
-            items.Add(new MenuItem("Fit view", "F", () => CallAsync("fit")));
-            items.Add(new MenuItem("Reset view", "Ctrl+0", () => CallAsync("resetView")));
+            items.Add(new MenuItem("Select all", Controls.Shortcut("select.all"), () => CallAsync("selectAll")));
+            items.Add(new MenuItem("Fit view", Controls.Shortcut("view.fit"), () => CallAsync("fit")));
+            items.Add(new MenuItem("Reset view", Controls.Shortcut("view.reset"), () => CallAsync("resetView")));
             return items;
         }
 
@@ -478,7 +490,7 @@
         var onlyText = sel.Count == 1 && sel[0].Kind == BlockKinds.Text;
 
         if (onlyText) items.Add(new MenuItem("Edit text", "Double-click", () => CallAsync("beginTextEdit", sel[0].Id.ToString(), false), locked));
-        items.Add(new MenuItem("Duplicate", "Ctrl+D", () => Run(DuplicateSelection)));
+        items.Add(new MenuItem("Duplicate", Controls.Shortcut("block.duplicate"), () => Run(DuplicateSelection)));
         items.Add(new MenuItem(locked ? "Unlock" : "Lock", "", () => Run(() =>
             Session.Update(ids, b => b with { Locked = !locked }))));
         items.Add(MenuItem.Sep);
@@ -490,8 +502,8 @@
         if (media)
         {
             items.Add(MenuItem.Sep);
-            items.Add(new MenuItem("Flip horizontal", "Shift+H", () => Run(() => ToggleFlag(ids, "flipH")), locked));
-            items.Add(new MenuItem("Flip vertical", "Shift+V", () => Run(() => ToggleFlag(ids, "flipV")), locked));
+            items.Add(new MenuItem("Flip horizontal", Controls.Shortcut("block.flipH"), () => Run(() => ToggleFlag(ids, "flipH")), locked));
+            items.Add(new MenuItem("Flip vertical", Controls.Shortcut("block.flipV"), () => Run(() => ToggleFlag(ids, "flipV")), locked));
             items.Add(new MenuItem("Toggle grayscale", "", () => Run(() => ToggleFlag(ids, "grayscale")), locked));
         }
 
@@ -502,7 +514,7 @@
         }
 
         items.Add(MenuItem.Sep);
-        items.Add(new MenuItem("Delete", "Del", () => Run(DeleteSelection)));
+        items.Add(new MenuItem("Delete", Controls.Shortcut("block.delete"), () => Run(DeleteSelection)));
         return items;
     }
 
@@ -572,6 +584,7 @@
         _disposed = true;
         Session.Changed -= OnSessionChanged;
         Prefs.Changed -= OnSessionChanged;
+        Controls.Changed -= OnSessionChanged;
         _noticeCts?.Cancel();
 
         try

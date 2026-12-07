@@ -8,12 +8,25 @@
 // translate(x, y) scale(z), so screen = view + world * z.
 
 import { filesToItems, textToItems, LIMITS } from './ingest.js';
+import { createControls } from './controls.js';
 
 const MIN_ZOOM = 0.02;
 const MAX_ZOOM = 16;
 const DRAG_THRESHOLD = 3; // screen px before a press becomes a drag or marquee
 const MIN_BLOCK = 16; // smallest block edge when resizing, in world units
 const MAX_BOXES = 100; // above this many selected blocks, draw only the group outline
+
+// Nudge actions: direction, and whether the step is one grid cell instead of 1 px.
+const NUDGES = {
+  'block.nudgeLeft': { dx: -1, dy: 0, grid: false },
+  'block.nudgeRight': { dx: 1, dy: 0, grid: false },
+  'block.nudgeUp': { dx: 0, dy: -1, grid: false },
+  'block.nudgeDown': { dx: 0, dy: 1, grid: false },
+  'block.nudgeGridLeft': { dx: -1, dy: 0, grid: true },
+  'block.nudgeGridRight': { dx: 1, dy: 0, grid: true },
+  'block.nudgeGridUp': { dx: 0, dy: -1, grid: true },
+  'block.nudgeGridDown': { dx: 0, dy: 1, grid: true },
+};
 
 const px = (v) => `${v}px`;
 const r2 = (v) => Math.round(v * 100) / 100;
@@ -39,13 +52,18 @@ export function create(vp, world, overlay, dotNet, opts) {
     z: clampZoom(Number.isFinite(opts.zoom) && opts.zoom > 0 ? opts.zoom : 1),
     gridSize: Math.max(1, opts.gridSize || 24),
     snap: opts.snap !== false,
-    trackpad: !!opts.trackpad,
     selection: new Set(),
     mode: null,
-    space: false,
+    held: new Set(), // hold-type key actions currently down (e.g. 'view.panHold' = Space)
     cropId: null, // block currently in crop mode
     edit: null, // text edit in progress
   };
+
+  // Which input means which action lives in controls.js. This file only does the actions.
+  const ctl = createControls();
+  ctl.setTrackpad(!!opts.trackpad);
+  ctl.setOverrides(opts.controls);
+  const isHeld = (id) => st.held.has(id);
 
   const selLayer = div('sel-layer');
   const marquee = div('marquee');
@@ -152,8 +170,8 @@ export function create(vp, world, overlay, dotNet, opts) {
   }
 
   const snapV = (v) => Math.round(v / st.gridSize) * st.gridSize;
-  // Alt flips snapping for the gesture in progress.
-  const snapOn = (e) => st.snap !== e.altKey;
+  // The 'snap.toggle' modifier (Alt by default) flips snapping for the gesture in progress.
+  const snapOn = (e) => st.snap !== ctl.modifier('snap.toggle', e);
 
   // ---- view -----------------------------------------------------------------------------
 
@@ -416,7 +434,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       }
     }
     st.mode = null;
-    if (st.space) vp.dataset.pan = 'ready';
+    if (isHeld('view.panHold')) vp.dataset.pan = 'ready';
     else delete vp.dataset.pan;
   }
 
@@ -463,8 +481,13 @@ export function create(vp, world, overlay, dotNet, opts) {
 
     vp.focus({ preventScroll: true });
 
-    // Middle button, or Space + left button, pans.
-    if (e.button === 1 || (e.button === 0 && st.space)) {
+    const handle = e.target.closest ? e.target.closest('[data-handle]') : null;
+    const el = e.target.closest ? e.target.closest('.block') : null;
+    const onBlock = !!el && world.contains(el);
+    const action = ctl.matchPointer(e, handle ? 'handle' : onBlock ? 'block' : 'empty', st.held);
+
+    // Pan (middle button, or Space + left button, by default).
+    if (action === 'view.pan') {
       e.preventDefault();
       st.mode = { type: 'pan', id: e.pointerId, sx: e.clientX, sy: e.clientY, vx: st.x, vy: st.y };
       vp.setPointerCapture(e.pointerId);
@@ -472,36 +495,37 @@ export function create(vp, world, overlay, dotNet, opts) {
       return;
     }
 
-    // Right-click opens the context menu (see onContextMenu). Other buttons are ignored.
-    if (e.button !== 0) return;
+    // Right-click opens the context menu (see onContextMenu). Anything unbound is ignored.
+    if (!action) return;
 
     if (st.edit) endTextEdit(true);
 
-    const handle = e.target.closest ? e.target.closest('[data-handle]') : null;
-    if (handle) {
+    if (action === 'block.resize' && handle) {
       e.preventDefault();
       if (handle.dataset.handle === 'rot') beginRotate(e);
       else beginResize(e, handle.dataset.handle);
       return;
     }
 
-    const el = e.target.closest ? e.target.closest('.block') : null;
-    if (el && world.contains(el)) {
+    if (action === 'block.move' && onBlock) {
       beginPress(e, el);
       return;
     }
 
-    st.mode = {
-      type: 'marquee',
-      id: e.pointerId,
-      sx: e.clientX,
-      sy: e.clientY,
-      shift: e.shiftKey,
-      base: e.shiftKey ? new Set(st.selection) : new Set(),
-      moved: false,
-      rects: null,
-    };
-    vp.setPointerCapture(e.pointerId);
+    if (action === 'select.marquee') {
+      const add = ctl.modifier('select.add', e);
+      st.mode = {
+        type: 'marquee',
+        id: e.pointerId,
+        sx: e.clientX,
+        sy: e.clientY,
+        shift: add,
+        base: add ? new Set(st.selection) : new Set(),
+        moved: false,
+        rects: null,
+      };
+      vp.setPointerCapture(e.pointerId);
+    }
   }
 
   function beginPress(e, el) {
@@ -509,7 +533,8 @@ export function create(vp, world, overlay, dotNet, opts) {
     const had = st.selection.has(id);
     const playBtn = e.target.closest ? e.target.closest('.play-btn') : null;
 
-    if (e.shiftKey) {
+    const add = ctl.modifier('select.add', e);
+    if (add) {
       if (had) st.selection.delete(id);
       else st.selection.add(id);
       syncOverlay();
@@ -529,7 +554,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       targetId: id,
       play: playBtn ? el.querySelector('video') : null,
       // Clicking one block of a multi-selection (without dragging) narrows the selection to it.
-      collapse: !e.shiftKey && had && st.selection.size > 1,
+      collapse: !add && had && st.selection.size > 1,
     };
     vp.setPointerCapture(e.pointerId);
   }
@@ -678,7 +703,7 @@ export function create(vp, world, overlay, dotNet, opts) {
     }
 
     // Corners keep the block's proportions unless Shift is held (never in crop mode).
-    if (m.dir.length === 2 && !e.shiftKey && !m.crop && !m.tm) {
+    if (m.dir.length === 2 && !ctl.modifier('resize.free', e) && !m.crop && !m.tm) {
       const s = Math.max((x2 - x1) / w, (y2 - y1) / h, MIN_BLOCK / w, MIN_BLOCK / h);
       const nw = w * s;
       const nh = h * s;
@@ -800,7 +825,7 @@ export function create(vp, world, overlay, dotNet, opts) {
       case 'rotate': {
         const a = Math.atan2(e.clientY - m.cy, e.clientX - m.cx);
         let deg = m.r0 + ((a - m.a0) * 180) / Math.PI;
-        if (e.shiftKey) deg = Math.round(deg / 15) * 15; // Shift snaps to 15 degrees
+        if (ctl.modifier('rotate.snap', e)) deg = Math.round(deg / 15) * 15; // Shift snaps to 15 degrees
         deg = ((Math.round(deg * 10) / 10) % 360 + 360) % 360;
         m.r = deg;
         m.changed = deg !== m.r0;
@@ -923,20 +948,25 @@ export function create(vp, world, overlay, dotNet, opts) {
     const sx = e.clientX - b.left;
     const sy = e.clientY - b.top;
 
-    if (st.trackpad) {
-      // Two-finger scroll pans. A pinch arrives as ctrl + wheel and zooms.
-      if (e.ctrlKey) zoomAt(sx, sy, Math.exp(-dy * 0.01));
-      else panBy(-dx, -dy);
-      return;
-    }
-
-    if (e.shiftKey) {
-      // Shift (or ctrl + shift): left and right. Browsers may report it as deltaX.
-      panBy(-(dx || dy), 0);
-    } else if (e.ctrlKey) {
-      panBy(0, -dy);
-    } else {
-      zoomAt(sx, sy, Math.exp(-dy * 0.0015));
+    // Which action the wheel means depends on the modifiers held (and Trackpad mode).
+    switch (ctl.matchWheel(e)) {
+      case 'view.zoom':
+        zoomAt(sx, sy, Math.exp(-dy * 0.0015));
+        break;
+      case 'view.zoomPinch': // a trackpad pinch arrives as ctrl + wheel
+        zoomAt(sx, sy, Math.exp(-dy * 0.01));
+        break;
+      case 'view.panV':
+        panBy(0, -dy);
+        break;
+      case 'view.panH': // browsers may report shift + wheel as deltaX
+        panBy(-(dx || dy), 0);
+        break;
+      case 'view.panScroll': // two-finger scroll
+        panBy(-dx, -dy);
+        break;
+      default:
+        break;
     }
   }
 
@@ -1055,101 +1085,93 @@ export function create(vp, world, overlay, dotNet, opts) {
   function onKeyDown(e) {
     if (e.target !== vp) return; // ignore typing inside anything nested (e.g. the text editor)
 
-    const mod = e.ctrlKey || e.metaKey;
-    const key = e.key;
+    const action = ctl.matchKey(e);
+    if (!action) return;
+    const has = st.selection.size > 0;
 
-    if (key === ' ') {
-      e.preventDefault();
-      if (!st.space) {
-        st.space = true;
-        if (!st.mode) vp.dataset.pan = 'ready';
-      }
-      return;
-    }
-
-    if (mod) {
-      switch (key.toLowerCase()) {
-        case 'z':
-          e.preventDefault();
-          call(e.shiftKey ? 'OnRedo' : 'OnUndo');
-          return;
-        case 'y':
-          e.preventDefault();
-          call('OnRedo');
-          return;
-        case 'a':
-          e.preventDefault();
-          selectAll();
-          return;
-        case 'd':
-          e.preventDefault();
-          if (st.selection.size) call('OnDuplicate', selectedIds());
-          return;
-        case '0':
-          e.preventDefault();
-          setView({ x: 0, y: 0, zoom: 1 });
-          return;
-        default:
-          return;
-      }
-    }
-
-    if (e.shiftKey && (e.code === 'KeyH' || e.code === 'KeyV')) {
-      e.preventDefault();
-      if (st.selection.size) call('OnFlip', selectedIds(), e.code === 'KeyH' ? 'flipH' : 'flipV');
-      return;
-    }
-
-    if (key === 'Delete' || key === 'Backspace') {
-      if (st.selection.size) {
+    switch (action) {
+      case 'view.panHold':
         e.preventDefault();
-        call('OnDelete', selectedIds());
-      }
-      return;
-    }
-
-    if (key === 'Escape' || key === 'Enter') {
-      if (st.cropId) {
-        st.cropId = null;
-        syncOverlay();
-        call('OnCropModeEnded');
-      } else if (key === 'Escape') {
-        if (st.mode) cancelMode();
-        else if (st.selection.size) {
-          st.selection.clear();
-          syncOverlay();
-          notifySelection();
+        if (!isHeld(action)) {
+          st.held.add(action);
+          if (!st.mode) vp.dataset.pan = 'ready';
         }
-      } else if (st.selection.size === 1) {
-        // Enter on a selected text block starts editing it.
-        beginTextEdit(selectedIds()[0], false);
-      }
-      return;
+        return;
+      case 'edit.undo':
+        e.preventDefault();
+        call('OnUndo');
+        return;
+      case 'edit.redo':
+        e.preventDefault();
+        call('OnRedo');
+        return;
+      case 'select.all':
+        e.preventDefault();
+        selectAll();
+        return;
+      case 'block.duplicate':
+        e.preventDefault();
+        if (has) call('OnDuplicate', selectedIds());
+        return;
+      case 'view.reset':
+        e.preventDefault();
+        setView({ x: 0, y: 0, zoom: 1 });
+        return;
+      case 'block.flipH':
+      case 'block.flipV':
+        e.preventDefault();
+        if (has) call('OnFlip', selectedIds(), action === 'block.flipH' ? 'flipH' : 'flipV');
+        return;
+      case 'block.delete':
+        if (has) {
+          e.preventDefault();
+          call('OnDelete', selectedIds());
+        }
+        return;
+      case 'ui.cancel':
+      case 'text.edit':
+        if (st.cropId) {
+          st.cropId = null;
+          syncOverlay();
+          call('OnCropModeEnded');
+        } else if (action === 'ui.cancel') {
+          if (st.mode) cancelMode();
+          else if (has) {
+            st.selection.clear();
+            syncOverlay();
+            notifySelection();
+          }
+        } else if (st.selection.size === 1) {
+          // Enter on a selected text block starts editing it.
+          beginTextEdit(selectedIds()[0], false);
+        }
+        return;
+      case 'view.fit':
+        fit();
+        return;
+      default:
+        break;
     }
 
-    if (key === 'f' || key === 'F') {
-      fit();
-      return;
-    }
-
-    if (key.startsWith('Arrow') && st.selection.size) {
+    const nudge = NUDGES[action];
+    if (nudge && has) {
       e.preventDefault();
-      const step = e.shiftKey ? st.gridSize : 1;
-      const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0;
-      const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0;
-      call('OnNudged', selectedIds(), dx, dy);
+      const step = nudge.grid ? st.gridSize : 1;
+      call('OnNudged', selectedIds(), nudge.dx * step, nudge.dy * step);
     }
   }
 
   function onKeyUp(e) {
-    if (e.key === ' ') {
-      st.space = false;
-      if (!st.mode) delete vp.dataset.pan;
+    for (const id of ctl.holdActions) {
+      if (isHeld(id) && ctl.isHoldKey(e, id)) {
+        st.held.delete(id);
+        if (!st.mode) delete vp.dataset.pan;
+      }
     }
   }
 
   function onBlur() {
-    st.space = false;
+    st.held.clear();
     if (!st.mode) delete vp.dataset.pan;
   }
 
@@ -1370,7 +1392,12 @@ export function create(vp, world, overlay, dotNet, opts) {
     },
 
     setTrackpad(on) {
-      st.trackpad = !!on;
+      ctl.setTrackpad(!!on);
+    },
+
+    /** The person's changed controls: { actionId: [binding, ...] } or its JSON text. Empty = defaults. */
+    setControls(config) {
+      ctl.setOverrides(config);
     },
 
     setSelection(ids) {

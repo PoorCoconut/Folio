@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html data-theme="graphite"><head><meta charset="utf-8">
+<link rel="stylesheet" href="css/themes.css"><link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/shell.css"><link rel="stylesheet" href="css/canvas.css">
+<style>body{margin:0}.stage{position:fixed;inset:0 0 40px 0}</style></head>
+<body>
+<main class="stage"><div class="canvas-host"><div class="canvas-main">
+ <div class="viewport grid-dots" id="vp" tabindex="0"><div class="world" id="world"></div><div class="overlay" id="ov"></div></div>
+</div></div></main>
+<footer class="titleblock" style="position:fixed;left:0;right:0;bottom:0"><div class="tb-cell tb-name"><span class="tb-key">Board</span><span class="tb-val">Test</span></div><div class="tb-cell"><span class="tb-key">Scale</span><span id="tb-scale" class="tb-val num">-</span></div><div class="tb-cell"><span class="tb-key">Cursor</span><span id="tb-cursor" class="tb-val num">-</span></div></footer>
+<script type="module">
+ window.__calls = [];
+ const fake = { invokeMethodAsync(m, ...a) { window.__calls.push([m, ...a]); return Promise.resolve(); } };
+ const { create } = await import('./js/canvas.js');
+ window.canvas = create(document.getElementById('vp'), document.getElementById('world'), document.getElementById('ov'), fake,
+   { x: 0, y: 0, zoom: 1, gridSize: 24, snap: true, trackpad: false });
+ window.canvas.focus();
+ window.setBlocks = (html) => { document.getElementById('world').innerHTML = html; window.canvas.refresh(); };
+
+ window.png = (w, h, color, type = 'image/png') => new Promise(res => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, w, h); x.fillStyle = '#fff'; x.fillRect(0, 0, w / 4, h / 4); c.toBlob(res, type); });
+ window.makeWebm = () => new Promise((resolve) => {
+   const c = document.createElement('canvas'); c.width = 320; c.height = 180; const x = c.getContext('2d');
+   const stream = c.captureStream(15); const rec = new MediaRecorder(stream, { mimeType: 'video/webm' }); const chunks = [];
+   rec.ondataavailable = e => chunks.push(e.data); rec.onstop = () => resolve(new Blob(chunks, { type: 'video/webm' }));
+   rec.start(); let n = 0; const t = setInterval(() => { x.fillStyle = `hsl(${n * 20},70%,50%)`; x.fillRect(0, 0, 320, 180); n++; if (n > 20) { clearInterval(t); rec.stop(); } }, 66);
+ });
+ window.dropFiles = (files, x, y) => { const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); document.getElementById('vp').dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: x, clientY: y, bubbles: true, cancelable: true })); };
+ window.pasteFiles = (files) => { const dt = new DataTransfer(); files.forEach(f => dt.items.add(f)); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
+ window.pasteText = (t) => { const dt = new DataTransfer(); dt.setData('text/plain', t); document.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); };
+ window.ready = true;
+</script></body></html>

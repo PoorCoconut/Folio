@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html data-theme="graphite"><head><meta charset="utf-8">
+<link rel="stylesheet" href="css/themes.css"><link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/shell.css"><link rel="stylesheet" href="css/canvas.css">
+<style>body{margin:0}.stage{position:fixed;inset:0 0 40px 0}</style></head>
+<body>
+<main class="stage"><div class="viewport grid-dots" id="vp" tabindex="0"><div class="world" id="world">
+   <div class="block" data-id="a" data-kind="image" data-rot="0" style="left:96px;top:96px;width:200px;height:100px;z-index:0"><div class="media-frame"></div></div>
+   <div class="block" data-id="b" data-kind="image" data-rot="0" style="left:360px;top:120px;width:120px;height:120px;z-index:1"><div class="media-frame"></div></div>
+   <div class="block" data-id="c" data-kind="image" data-rot="0" data-locked="true" style="left:96px;top:300px;width:160px;height:80px;z-index:2"><div class="media-frame"></div></div>
+  </div><div class="overlay" id="ov"></div></div></main>
+<footer class="titleblock" style="position:fixed;left:0;right:0;bottom:0"><div class="tb-cell tb-name"><span class="tb-key">Board</span><span class="tb-val">Test</span></div>
+<div class="tb-cell"><span class="tb-key">Scale</span><span id="tb-scale" class="tb-val num">-</span></div>
+<div class="tb-cell"><span class="tb-key">Cursor</span><span id="tb-cursor" class="tb-val num">-</span></div></footer>
+<script type="module">
+ window.__calls = [];
+ const fake = { invokeMethodAsync(m, ...a) { window.__calls.push([m, ...a]); return Promise.resolve(); } };
+ const { create } = await import('./js/canvas.js');
+ window.canvas = create(document.getElementById('vp'), document.getElementById('world'), document.getElementById('ov'), fake, { x: 0, y: 0, zoom: 1, gridSize: 24, snap: true, trackpad: false });
+ window.ready = true;
+</script></body></html>

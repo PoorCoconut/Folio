@@ -1,0 +1,52 @@
+@implements IDisposable
+@inject PreferencesService Prefs
+
+<section class="pop-section">
+    <h2 class="pop-title">Theme</h2>
+    <div class="preset-grid">
+        @foreach (var p in ThemePresets.All)
+        {
+            var on = p.Id == Preset.Id;
+            <button class="preset @(on ? "is-on" : "")"
+                    aria-pressed="@(on ? "true" : "false")"
+                    @onclick="() => Prefs.SetPresetAsync(p.Id)">
+                <span class="preset-chip" style="--c-canvas:@p.Canvas; --c-panel:@p.Panel; --c-accent:@p.Accent"></span>
+                <span>@p.Name</span>
+            </button>
+        }
+    </div>
+</section>
+
+<section class="pop-section">
+    <h2 class="pop-title">Accent</h2>
+    <div class="accent-row">
+        <input type="color" value="@EffectiveAccent" aria-label="Accent colour" @oninput="OnAccent" />
+        <span class="num">@EffectiveAccent</span>
+        @if (Prefs.Current.Accent is not null)
+        {
+            <button class="text-btn" @onclick="() => Prefs.SetAccentAsync(null)">Use theme accent</button>
+        }
+    </div>
+    @if (LowContrast)
+    {
+        <p class="note is-warn">This accent is hard to see on the @Preset.Name theme. Try a lighter or darker one.</p>
+    }
+</section>
+
+@code {
+    private ThemePreset Preset => ThemePresets.Find(Prefs.Current.Preset) ?? ThemePresets.Default;
+
+    private string EffectiveAccent => Prefs.Current.Accent ?? Preset.Accent;
+
+    private bool LowContrast =>
+        Math.Min(ColorMath.Contrast(EffectiveAccent, Preset.Canvas),
+                 ColorMath.Contrast(EffectiveAccent, Preset.Panel)) < 3;
+
+    protected override void OnInitialized() => Prefs.Changed += OnChanged;
+
+    private void OnChanged() => InvokeAsync(StateHasChanged);
+
+    private Task OnAccent(ChangeEventArgs e) => Prefs.SetAccentAsync(e.Value?.ToString());
+
+    public void Dispose() => Prefs.Changed -= OnChanged;
+}

@@ -1,0 +1,267 @@
+@using System.Text.Json
+@implements IDisposable
+@inject ControlsService Controls
+@inject PreferencesService Prefs
+
+<section class="pop-section">
+    <label class="check">
+        <input type="checkbox" checked="@Prefs.Current.TrackpadMode" @onchange="OnTrackpad" />
+        Trackpad mode
+    </label>
+    <p class="note">Scroll pans and pinch zooms. Applies once the canvas is built.</p>
+</section>
+
+<section class="pop-section cs-tools">
+    <input class="cs-search" type="search" placeholder="Search controls" aria-label="Search controls"
+           @bind="_query" @bind:event="oninput" />
+    <button class="btn" disabled="@(!AnyChanged)" @onclick="ResetAll">Reset all</button>
+</section>
+
+@if (_error is not null)
+{
+    <section class="pop-section">
+        <p class="note is-warn" role="alert">@_error</p>
+    </section>
+}
+
+@if (_pending is { } pending)
+{
+    <section class="pop-section cs-prompt" role="alert">
+        <p class="modal-text">@pending.Message</p>
+        <div class="btn-row">
+            @if (pending.Status == "conflict")
+            {
+                if (pending.SwapOverrides is not null)
+                {
+                    <button class="btn is-primary" @onclick="Swap">Swap</button>
+                }
+                <button class="btn @(pending.SwapOverrides is null ? "is-primary" : "")" @onclick="Replace">Replace</button>
+            }
+            else
+            {
+                <button class="btn is-primary" @onclick="Replace">Use anyway</button>
+            }
+            <button class="btn" @onclick="CancelPending">Cancel</button>
+        </div>
+    </section>
+}
+
+@foreach (var group in VisibleGroups)
+{
+    <section class="pop-section cs-group">
+        <h2 class="pop-title">@group.Name</h2>
+        @foreach (var row in group.Rows)
+        {
+            <div class="cs-row @(row.Changed ? "is-changed" : "")">
+                <span class="cs-label">@row.Label</span>
+                <span class="cs-chips">
+                    @if (row.Bindings.Count == 0)
+                    {
+                        <span class="cs-none">@(row.Note.Length > 0 ? row.Note : "Not set")</span>
+                    }
+                    @foreach (var chip in row.Bindings)
+                    {
+                        if (row.Rebindable)
+                        {
+                            <span class="chip">
+                                <button class="chip-main"
+                                        title="Change this input"
+                                        disabled="@(_listening is not null)"
+                                        @onclick="() => StartChange(row, chip.Index)">@(_listening == row.Id ? "Listening..." : chip.Text)</button>
+                                <button class="chip-x"
+                                        title="Remove this input"
+                                        aria-label="Remove @chip.Text from @row.Label"
+                                        disabled="@(_listening is not null)"
+                                        @onclick="() => RemoveChip(row, chip.Index)">
+                                    <Icon Name="close" Size="10" />
+                                </button>
+                            </span>
+                        }
+                        else
+                        {
+                            <span class="chip is-fixed">@chip.Text</span>
+                        }
+                    }
+                    @if (row.Rebindable && row.Bindings.Count > 0 && row.Note.Length > 0)
+                    {
+                        <span class="cs-none">@row.Note</span>
+                    }
+                </span>
+                <span class="cs-actions">
+                    @if (row.Rebindable)
+                    {
+                        <button class="text-btn" disabled="@(_listening is not null)" @onclick="() => StartChange(row, -1)">Add</button>
+                        if (row.Changed)
+                        {
+                            <button class="text-btn" disabled="@(_listening is not null)" @onclick="() => ResetRow(row)">Reset</button>
+                        }
+                    }
+                    else
+                    {
+                        <span class="cs-none">@row.Note</span>
+                    }
+                </span>
+            </div>
+        }
+    </section>
+}
+
+@if (_loaded && !VisibleGroups.Any())
+{
+    <section class="pop-section"><p class="note">No controls match that search.</p></section>
+}
+
+@code {
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    private sealed record Pending(string Status, string Message, string? Overrides, string? SwapOverrides);
+
+    private List<ControlGroup> _groups = [];
+    private string _query = "";
+    private string? _listening;
+    private string? _error;
+    private Pending? _pending;
+    private bool _loaded;
+
+    private bool AnyChanged => _groups.Any(g => g.Rows.Any(r => r.Changed));
+
+    private IEnumerable<ControlGroup> VisibleGroups
+    {
+        get
+        {
+            var q = _query.Trim();
+            if (q.Length == 0) return _groups;
+            return _groups
+                .Select(g => new ControlGroup(g.Name, g.Rows.Where(r => Matches(r, q)).ToList()))
+                .Where(g => g.Rows.Count > 0);
+        }
+    }
+
+    private static bool Matches(ControlRow row, string q) =>
+        row.Label.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+        row.Bindings.Any(b => b.Text.Contains(q, StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
+        Controls.Changed += OnChanged;
+        Prefs.Changed += OnChanged;
+        await Controls.InitAsync();
+        await RefreshAsync();
+    }
+
+    private void OnChanged() => _ = RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            var ui = await Controls.ModuleAsync();
+            var raw = await ui.InvokeAsync<string>("describe", Controls.Overrides, Prefs.Current.TrackpadMode);
+            _groups = JsonSerializer.Deserialize<List<ControlGroup>>(raw, Json) ?? [];
+            _loaded = true;
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not load the controls: " + ex.Message;
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private Task OnTrackpad(ChangeEventArgs e) => Prefs.SetTrackpadModeAsync(e.Value is true);
+
+    // ---- changing an input ---------------------------------------------------------------
+
+    private async Task StartChange(ControlRow row, int index)
+    {
+        if (_listening is not null) return;
+        _error = null;
+        _pending = null;
+        _listening = row.Id;
+        try
+        {
+            var ui = await Controls.ModuleAsync();
+            var binding = await ui.InvokeAsync<string?>("capture", row.Kinds, row.Label);
+            if (binding is not null) await PlanAsync(ui, row, index, binding);
+        }
+        catch (Exception ex)
+        {
+            _error = "Could not read that input: " + ex.Message;
+        }
+        finally
+        {
+            _listening = null;
+        }
+    }
+
+    private async Task PlanAsync(IJSObjectReference ui, ControlRow row, int index, string binding)
+    {
+        var raw = await ui.InvokeAsync<string>("plan", Controls.Overrides, row.Id, binding, index, Prefs.Current.TrackpadMode);
+        var plan = JsonSerializer.Deserialize<ControlPlan>(raw, Json);
+        if (plan is null) return;
+
+        switch (plan.Status)
+        {
+            case "ok":
+                await Controls.SetAsync(plan.Overrides ?? "");
+                break;
+            case "refused":
+                _error = plan.Message;
+                break;
+            default: // "conflict" or "warn": ask first
+                _pending = new Pending(plan.Status, plan.Message ?? "", plan.Overrides, plan.SwapOverrides);
+                break;
+        }
+    }
+
+    private async Task Replace()
+    {
+        if (_pending is null) return;
+        var next = _pending.Overrides ?? "";
+        _pending = null;
+        await Controls.SetAsync(next);
+    }
+
+    private async Task Swap()
+    {
+        if (_pending?.SwapOverrides is null) return;
+        var next = _pending.SwapOverrides;
+        _pending = null;
+        await Controls.SetAsync(next);
+    }
+
+    private void CancelPending() => _pending = null;
+
+    // ---- removing and resetting --------------------------------------------------------
+
+    private async Task RemoveChip(ControlRow row, int index)
+    {
+        _error = null;
+        _pending = null;
+        var ui = await Controls.ModuleAsync();
+        var next = await ui.InvokeAsync<string>("remove", Controls.Overrides, row.Id, index, Prefs.Current.TrackpadMode);
+        await Controls.SetAsync(next);
+    }
+
+    private async Task ResetRow(ControlRow row)
+    {
+        _error = null;
+        _pending = null;
+        var ui = await Controls.ModuleAsync();
+        var next = await ui.InvokeAsync<string>("reset", Controls.Overrides, row.Id);
+        await Controls.SetAsync(next);
+    }
+
+    private async Task ResetAll()
+    {
+        _error = null;
+        _pending = null;
+        await Controls.SetAsync("");
+    }
+
+    public void Dispose()
+    {
+        Controls.Changed -= OnChanged;
+        Prefs.Changed -= OnChanged;
+    }
+}

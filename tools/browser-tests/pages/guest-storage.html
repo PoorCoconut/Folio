@@ -1,0 +1,8 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>
+<script type="module">
+ import * as g from './js/guestdb.js';
+ import * as ing from './js/ingest.js';
+ window.g = g; window.ing = ing;
+ window.png = (w, h, color) => new Promise(res => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.fillStyle = color; x.fillRect(0, 0, w, h); c.toBlob(res, 'image/png'); });
+ window.ready = true;
+</script></body></html>

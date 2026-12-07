@@ -239,3 +239,85 @@
 .modal-text { margin: 0; line-height: 1.45; }
 
 .toast.is-global { position: fixed; bottom: 64px; z-index: 70; }
+
+/* ---- settings dialog (Appearance and Controls tabs) ------------------------------------- */
+
+.modal.is-settings {
+  width: min(720px, calc(100vw - 32px));
+  max-height: min(640px, calc(100vh - 48px));
+  padding: 0;
+  gap: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  outline: none;
+}
+.set-head { display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 0; border-bottom: 1px solid var(--line); }
+.set-tabs { display: flex; }
+.set-tab {
+  height: 38px;
+  padding: 0 16px;
+  color: var(--ink-dim);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+.set-tab:hover { color: var(--ink); background: var(--panel); }
+.set-tab.is-active { color: var(--ink); border-bottom-color: var(--accent); }
+.set-body { overflow-y: auto; min-height: 0; }
+
+.cs-tools { display: flex; gap: 8px; align-items: center; }
+.cs-search {
+  flex: 1;
+  height: 28px;
+  padding: 0 8px;
+  color: var(--ink);
+  background: var(--canvas);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.cs-search:focus { outline: none; border-color: var(--accent); }
+.cs-prompt { background: var(--panel); border-left: 2px solid var(--accent); display: grid; gap: 8px; }
+
+.cs-group .pop-title { margin-bottom: 4px; }
+.cs-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+.cs-group .pop-title + .cs-row { border-top: none; }
+.cs-row.is-changed .cs-label { color: var(--ink); }
+.cs-row.is-changed .cs-label::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; background: var(--accent); }
+.cs-label { color: var(--ink-dim); }
+.cs-chips { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.cs-none { color: var(--ink-dim); font-size: 13px; }
+.cs-actions { display: flex; gap: 10px; justify-content: flex-end; min-width: 70px; }
+.cs-actions .text-btn:disabled { color: var(--ink-faint); text-decoration: none; }
+
+.chip { display: inline-flex; align-items: stretch; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--panel); }
+.chip.is-fixed { padding: 0 8px; height: 24px; align-items: center; color: var(--ink-dim); }
+.chip-main { padding: 0 8px; height: 24px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.chip-main:hover:not(:disabled) { background: var(--raised); }
+.chip-x { display: grid; place-items: center; width: 22px; color: var(--ink-dim); border-left: 1px solid var(--line); }
+.chip-x:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+.chip-main:disabled, .chip-x:disabled { cursor: default; }
+
+/* "Press the new input" layer shown by controls-ui.js while it listens. */
+.capture-overlay { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; background: rgb(0 0 0 / 0.55); outline: none; }
+.capture-box {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+  width: min(380px, calc(100vw - 32px));
+  padding: 18px 20px;
+  background: var(--raised);
+  border: 1px solid var(--accent);
+}
+.capture-title { margin: 0; font-weight: 600; }
+.capture-hint { margin: 0; color: var(--ink-dim); line-height: 1.4; }
+
+@media (max-width: 560px) {
+  .cs-row { grid-template-columns: 1fr auto; }
+  .cs-chips { grid-column: 1 / -1; grid-row: 2; }
+}

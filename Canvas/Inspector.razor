@@ -1,5 +1,6 @@
 @using System.Globalization
 @inject BlockRegistry Registry
+@inject ControlsService Controls
 
 <aside class="inspector" aria-label="Selection properties">
     <header class="insp-head">
@@ -42,10 +43,10 @@
         @if (CanFlip)
         {
             <div class="btn-row">
-                <button class="btn" title="Shift+H" aria-pressed="@(AllFlag("flipH") ? "true" : "false")" @onclick='() => ToggleFlip("flipH")'>
+                <button class="btn" title="@(Controls.Shortcut("block.flipH"))" aria-pressed="@(AllFlag("flipH") ? "true" : "false")" @onclick='() => ToggleFlip("flipH")'>
                     <Icon Name="flip-h" />Flip horizontal
                 </button>
-                <button class="btn" title="Shift+V" aria-pressed="@(AllFlag("flipV") ? "true" : "false")" @onclick='() => ToggleFlip("flipV")'>
+                <button class="btn" title="@(Controls.Shortcut("block.flipV"))" aria-pressed="@(AllFlag("flipV") ? "true" : "false")" @onclick='() => ToggleFlip("flipV")'>
                     <Icon Name="flip-v" />Flip vertical
                 </button>
             </div>

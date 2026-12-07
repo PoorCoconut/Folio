@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html data-theme="graphite"><head><meta charset="utf-8">
+<link rel="stylesheet" href="css/themes.css"><link rel="stylesheet" href="css/base.css"><link rel="stylesheet" href="css/shell.css"><link rel="stylesheet" href="css/canvas.css">
+<style>body{margin:0}.stage{position:fixed;inset:0 0 40px 0}</style></head>
+<body>
+<main class="stage"><div class="canvas-host"><div class="canvas-main">
+ <div class="viewport grid-dots" id="vp" tabindex="0"><div class="world" id="world"></div><div class="overlay" id="ov"></div></div>
+</div></div></main>
+<footer class="titleblock" style="position:fixed;left:0;right:0;bottom:0"><span id="tb-scale">-</span><span id="tb-cursor">-</span></footer>
+<script type="module">
+ window.__calls = [];
+ const fake = { invokeMethodAsync(m, ...a) { window.__calls.push([m, ...a]); return Promise.resolve(); } };
+ const { create } = await import('./js/canvas.js');
+ window.canvas = create(document.getElementById('vp'), document.getElementById('world'), document.getElementById('ov'), fake,
+   { x: 0, y: 0, zoom: 1, gridSize: 24, snap: true, trackpad: false });
+ window.canvas.focus();
+ window.setBlocks = (html) => { document.getElementById('world').innerHTML = html; window.canvas.refresh(); };
+ window.ready = true;
+</script></body></html>

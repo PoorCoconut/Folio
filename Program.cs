@@ -39,6 +39,7 @@ builder.Services.AddSingleton(new BlockRegistry()
     .Add(new TextBlockType()));
 
 builder.Services.AddScoped<PreferencesService>();
+builder.Services.AddScoped<ControlsService>();
 builder.Services.AddScoped<WorkspaceState>();
 
 await builder.Build().RunAsync();

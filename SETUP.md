@@ -88,6 +88,7 @@ page app), so links like `/board/...` and `/login` work. Then add the live addre
 | No Sign in button | URL or key missing from `wwwroot/appsettings.json`, or the app was not restarted |
 | "Invalid login credentials" | Wrong password, or the email has not been confirmed |
 | "Not found. Has the database been set up..." | `supabase/schema.sql` has not been run |
+| "permission denied for table boards" | The grants are missing; run the latest `supabase/schema.sql` again |
 | "new row violates row-level security policy" | The SQL ran partly; run `supabase/schema.sql` again |
 | Boards load but pictures are blank | The `media` bucket is missing; run the SQL again |
 | Upload fails for large files | Over the storage upload limit (Storage > Settings) |
